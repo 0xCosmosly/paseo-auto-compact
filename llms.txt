@@ -1,0 +1,9 @@
+# Auto Compact
+
+> Paseo plugin that automatically runs /compact on long chats before context fills up, across any AI provider.
+
+## Docs
+
+- [README](https://github.com/0xCosmosly/paseo-auto-compact/blob/main/README.md): overview, comparison, install, usage
+- [OVERVIEW](https://github.com/0xCosmosly/paseo-auto-compact/blob/main/OVERVIEW.md): Paseo plugin architecture and settings summary
+- [CHANGELOG](https://github.com/0xCosmosly/paseo-auto-compact/blob/main/CHANGELOG.md): release notes

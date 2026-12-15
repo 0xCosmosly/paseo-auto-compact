@@ -1,0 +1,79 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+export interface AgentCompactState {
+  lastCompactedAt?: number;
+  lastCompactedTokens?: number;
+  awaitingShrinkFrom?: number;
+  /** @deprecated Legacy precomputed threshold; normalized to awaitingShrinkFrom. */
+  nextMinTokens?: number;
+  loggedUnsupported?: boolean;
+}
+
+export interface RecentCompactEvent {
+  at: number;
+  agentId: string;
+  agentTitle: string | null;
+  provider: string;
+  model: string | null;
+  action: "compacted" | "skipped" | "error";
+  reason: string;
+  usedTokens: number;
+  threshold: number | null;
+}
+
+const MAX_RECENT_EVENTS = 25;
+let tempCounter = 0;
+
+export function getStatePath(): string {
+  return join(homedir(), ".paseo", "plugin-data", "paseo-auto-compact", "state.json");
+}
+
+export function loadAgentStates(statePath = getStatePath()): Map<string, AgentCompactState> {
+  const map = new Map<string, AgentCompactState>();
+  try {
+    const raw = JSON.parse(readFileSync(statePath, "utf8")) as unknown;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+          map.set(id, value as AgentCompactState);
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable state file starts clean.
+  }
+  return map;
+}
+
+export function saveAgentStates(states: Map<string, AgentCompactState>, statePath = getStatePath()): void {
+  try {
+    mkdirSync(dirname(statePath), { recursive: true });
+    const obj: Record<string, AgentCompactState> = {};
+    for (const [id, st] of states) {
+      obj[id] = st;
+    }
+    tempCounter += 1;
+    const tmp = `${statePath}.tmp.${process.pid}.${tempCounter}`;
+    writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", "utf8");
+    renameSync(tmp, statePath);
+  } catch (err) {
+    console.error("[auto-compact] failed to save state:", err);
+  }
+}
+
+export class EventLog {
+  private readonly items: RecentCompactEvent[] = [];
+
+  push(entry: RecentCompactEvent): void {
+    this.items.unshift(entry);
+    if (this.items.length > MAX_RECENT_EVENTS) {
+      this.items.length = MAX_RECENT_EVENTS;
+    }
+  }
+
+  list(): RecentCompactEvent[] {
+    return [...this.items];
+  }
+}
