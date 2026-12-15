@@ -1,24 +1,41 @@
 # Auto Compact
 
-Automatically compacts long Paseo conversations in place without adding extra pre-compaction or post-compaction turns.
+Automatically runs `/compact` on long Paseo conversations so context stays below the model window limit, for any provider that supports the compact command.
 
 ## How it works
 
-When an interactive agent finishes a turn (`agent.turn.after`) and goes idle above its resolved token threshold, the plugin checks whether the live session advertises a `compact` slash command (`agent.commands()`) and sends `/compact`. Per-agent compaction timestamps and retry thresholds are persisted locally in `~/.paseo/plugin-data/paseo-auto-compact/state.json`.
+After an interactive agent finishes a turn and goes idle, the plugin checks the conversation token usage against the resolved threshold. When usage is above the threshold and the session advertises a `/compact` command, the plugin sends `/compact` quietly, without adding extra prompts or resume messages to the conversation. A one-line notice can be shown in the timeline when compaction runs.
 
-Thresholds resolve in order:
+Thresholds resolve in this order:
 
-1. Excluded provider list (`excludedProviders`) or agent label `autocompact=off` (disables)
+1. Agent label `autocompact=off` or an excluded provider (disabled)
 2. Agent label `autocompact.threshold=<tokens>`
-3. Longest case-insensitive substring match in `modelLimits`
-4. Exact match in `providerLimits`
-5. `min(windowPercent% of contextWindowMaxTokens, maxThresholdCap)` when window size is reported
-6. `defaultThreshold` fallback
+3. Longest model rule match in `modelLimits`
+4. Exact provider rule match in `providerLimits`
+5. `windowPercent` of the reported context window, capped by `maxThresholdCap`
+6. `defaultThreshold` when the window size is unknown
 
-## Settings and limits
+## Setup
 
-- **Max token cap** (default `250k`): caps dynamic window percentages so 1M-context models still compact early to save quota.
-- **Window percentage** (default `70%`): scales automatically for smaller-window providers.
-- **Unknown-window fallback** (default `150k`): used when a provider omits `contextWindowMaxTokens`.
-- **Cooldown** (default `15` minutes) and **no-shrink retry growth** (default `30k`): prevents repeated compaction loops if context does not shrink.
-- **Force `/compact` providers** and **Excluded providers**: overrides for providers that either lack a command list or should never be compacted.
+Requires Paseo 0.21.5 or later with plugins enabled. No accounts, tokens, or external tools are needed. Settings are in Settings > Plugins > Auto Compact.
+
+## Settings
+
+- **Enable auto-compact** (default on): sends `/compact` after an idle turn above the threshold.
+- **Show compact notice in timeline** (default on): adds a one-line note in the chat when compaction runs.
+- **Max token cap** (default 250k): caps percentage-based limits so large-context models compact early.
+- **Window percentage** (default 70): percentage of the model context window used as the threshold.
+- **Unknown-window fallback** (default 150k): threshold used when a provider does not report its context window size.
+- **Cooldown** (default 15 minutes): minimum time before compacting the same chat again.
+- **No-shrink retry growth** (default 30k): additional token growth required before retrying when context stays above the threshold after compaction.
+- **Model limits** and **provider limits**: per-model or per-provider token thresholds.
+- **Excluded providers** and **Force `/compact` providers**: provider overrides for disabling compaction or sending `/compact` to providers that do not advertise the command.
+- **Optional `/compact` focus**: extra instructions appended to the `/compact` command.
+
+## Data and limits
+
+The plugin reads agent token usage, model, provider, labels, and provider model metadata through Paseo's plugin API. It makes no network requests of its own and sends nothing beyond the `/compact` command to the active agent session.
+
+Per-agent compaction timestamps, retry thresholds, and unsupported-command flags are stored locally in `~/.paseo/plugin-data/paseo-auto-compact/state.json`.
+
+It only acts on idle interactive agents. It skips background agents, running turns, pending approvals, and background work. Loop guards prevent repeated compaction: a cooldown timer, a retry growth threshold, and a check that never compacts the `/compact` turn itself.
