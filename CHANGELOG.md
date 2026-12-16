@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-12-15
+
+### Added
+- **Show /compact message in chat** setting (default on) to hide plugin-sent `/compact` rows in real time while keeping manual `/compact` messages visible.
+- Plugin icon (`assets/icon.png`), updated English Settings screenshot (`assets/settings.png`), chat compaction notice screenshot (`assets/notice.png`), and `OVERVIEW.md`.
+
+### Fixed
+- Prevented duplicate compaction attempts when two turn completions arrive before settings finish loading.
+- Cleared per-agent archive blocking properly so restored workspaces continue compacting normally.
+- Fixed real-time client settings stream startup races, late subscription callbacks after plugin reload, stale toggle error messages, and uncleaned probe timeouts.
+
 ## 0.1.0 — 2026-12-15
 
 ### Added

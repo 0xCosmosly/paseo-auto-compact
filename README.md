@@ -2,12 +2,16 @@
 
 Paseo plugin that automatically runs `/compact` on long chats before context fills up, across any AI provider.
 
+![Auto Compact plugin settings in Paseo](assets/settings.png)
+
+![Auto-compacted timeline notice in a Paseo chat](assets/notice.png)
+
 ## What it does
 
 - **Works with any provider:** Automatically checks if an active chat supports `/compact`, without hardcoding providers.
 - **Scales to each model:** Compacts at `70%` of a model's max window, capped at `250k` tokens (`150k` if unknown).
 - **Per-model and per-chat rules:** Override limits by thread label, model name, or provider in settings.
-- **Zero extra turns:** Sends `/compact` quietly when a turn finishes, with no pre-compact ask or post-compact resume messages.
+- **Zero extra turns:** Sends `/compact` quietly when a turn finishes, with no pre-compact ask or post-compact resume messages, and can hide the automatic `/compact` command row from the chat timeline.
 - **Built-in loop guards:** Enforces a cooldown timer, no-shrink growth backoff, and skips `/compact` turns, background workers, and pending approvals.
 - **Settings & live check:** Includes a Paseo settings screen to tune rules, check which chats support `/compact`, and view recent events.
 
@@ -26,6 +30,14 @@ People using **Paseo** across multiple AI providers who want automatic context s
 
 ## Install
 
+From the Paseo plugin gallery:
+
+```bash
+paseo plugin add 0xcosmosly/auto-compact
+```
+
+Or directly from GitHub:
+
 ```bash
 paseo plugin add git:0xCosmosly/paseo-auto-compact
 ```
@@ -33,7 +45,7 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 ## How to use
 
 1. Enable plugins in Paseo and install this plugin.
-2. Open **Settings → Auto Compact** to keep the `70% / 250k cap` defaults or add model and provider rules.
+2. Open **Settings → Plugins → Auto Compact** to keep the `70% / 250k cap` defaults or add model and provider rules.
 3. Click **Refresh** under **Live Agent Compatibility** to see which active chats advertise `/compact` and what limit each uses.
 4. Optionally add `autocompact=off` or `autocompact.threshold=180k` labels to any thread to override settings per chat.
 
@@ -45,7 +57,7 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 ## FAQ
 
 **Does it add extra prompts or summaries to my chat history?**
-No. It sends `/compact` directly after an idle turn ends and can optionally add a subtle one-line notice in the timeline.
+No. It sends `/compact` directly after an idle turn ends. The automatic `/compact` message is shown in the timeline by default and can be hidden in settings, and you can optionally add a subtle one-line notice when compaction runs.
 
 **Why isn't one of my providers compacting?**
 Check **Live Agent Compatibility** in plugin settings. If a provider supports `/compact` without advertising it, add its provider ID to **Force /compact providers**.
@@ -63,7 +75,7 @@ Yes. Fill in **Optional /compact focus** in settings and the plugin sends `/comp
 - **What this is:** TypeScript Paseo plugin (`server/` turn hook, loop guards, RPC; `client/` React Native settings screen & timeline chip; `shared/` settings & threshold resolver).
 - **Typecheck and test:** `npm run typecheck && npm test`
 - **Entry points:** `index.server.ts` (daemon plugin) and `index.client.tsx` (app client plugin)
-- **Main files:** `shared/threshold.ts` (limit resolution & parsing), `server/compactor.ts` (`agent.turn.after` hook & `compact.status` RPC), `server/state.ts` (persisted state), `client/SettingsScreen.tsx` (settings & live probe UI)
+- **Main files:** `shared/threshold.ts` (limit resolution & parsing), `shared/compact-message.ts` (auto-compact message matching), `server/compactor.ts` (`agent.turn.after` hook, `compact.status` RPC & client settings subscription), `server/state.ts` (persisted state), `client/SettingsScreen.tsx` (settings & live probe UI), `client/compact-message-hider.ts` (timeline transformer)
 - **Don't change:** Use `@getpaseo/plugin/client/ui` and `react-native` primitives only in client code (no DOM tags or `window`/`document`), and keep `resolveThreshold()` precedence intact.
 
 ## License

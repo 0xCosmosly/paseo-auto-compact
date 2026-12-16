@@ -1,6 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { NOTICE_KIND, noticeDataSchema } from "./shared/rpc";
 import { NoticeRow } from "./client/NoticeRow";
+import { installCompactMessageHider } from "./client/compact-message-hider";
 import { SettingsScreen } from "./client/SettingsScreen";
 
 export default function contribute(client: PluginClientContext) {
@@ -18,7 +19,10 @@ export default function contribute(client: PluginClientContext) {
     Component: SettingsScreen,
   });
 
+  const stopHider = installCompactMessageHider(client);
+
   return () => {
+    stopHider();
     stopSettings();
     stopRenderer();
   };

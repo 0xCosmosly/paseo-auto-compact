@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { installCompactMessageHider } from "../client/compact-message-hider";
 import { registerAutoCompact } from "../server/compactor";
 import { EventLog, getStatePath, loadAgentStates, saveAgentStates } from "../server/state";
-import { compactStatusRpc } from "../shared/rpc";
+import { isAutoCompactMessage } from "../shared/compact-message";
+import { compactClientSettingsWatch, compactStatusRpc } from "../shared/rpc";
 import { DEFAULT_AUTO_COMPACT_SETTINGS, type AutoCompactSettings } from "../shared/settings";
 
 interface MockAgentState {
@@ -47,7 +49,10 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
   const agents = new Map<string, MockAgentState>();
   const modelCatalog = new Map<string, Array<{ id: string; aliases?: string[]; contextWindowMaxTokens?: number }>>();
   let rpcHandler: ((input: any, ctx: any) => Promise<any>) | null = null;
+  const subscriptionHandlers = new Map<string, (input: any, ctx: any) => Promise<any>>();
+  let settingsListener: ((state: any) => void | Promise<void>) | null = null;
   let listModelsRejects = false;
+  let pendingReadGate: Promise<void> | null = null;
 
   const makeSnap = (a: MockAgentState) => ({
     id: a.id,
@@ -120,7 +125,16 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
 
   const server: any = {
     registerSettings: () => ({
-      read: async () => ({ status: "ready", revision: "r1", values: settingsValues }),
+      read: async () => {
+        if (pendingReadGate) await pendingReadGate;
+        return { status: "ready", revision: "r1", values: settingsValues };
+      },
+      subscribe: (listener: (state: any) => void | Promise<void>) => {
+        settingsListener = listener;
+        return () => {
+          if (settingsListener === listener) settingsListener = null;
+        };
+      },
     }),
     addHook: (name: string, fn: (event: any, ctx: any) => Promise<void>) => {
       const list = hooks.get(name) ?? [];
@@ -130,6 +144,7 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     },
     handle: (contract: any, fn: (input: any, ctx: any) => Promise<any>) => {
       if (contract.name === compactStatusRpc.name) rpcHandler = fn;
+      else subscriptionHandlers.set(contract.name, fn);
     },
   };
 
@@ -161,6 +176,17 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     return rpcHandler({ probeCommands, refresh }, { paseo });
   };
 
+  const callSubscription = async (name: string, input: any, ctx: any) => {
+    const handler = subscriptionHandlers.get(name);
+    assert.ok(handler, `missing subscription handler ${name}`);
+    return handler(input, ctx);
+  };
+
+  const notifySettingsChanged = async (revision = "r2") => {
+    if (!settingsListener) return;
+    await settingsListener({ status: "ready", revision, values: settingsValues });
+  };
+
   const dispose = () => {
     cleanup();
     if (prevHome === undefined) delete process.env.HOME;
@@ -177,9 +203,14 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     setListModelsRejects: (v: boolean) => {
       listModelsRejects = v;
     },
+    setReadGate: (gate: Promise<void> | null) => {
+      pendingReadGate = gate;
+    },
     fireTurnAfter,
     fireArchiveAfter,
     callStatus,
+    callSubscription,
+    notifySettingsChanged,
     dispose,
   };
 }
@@ -240,6 +271,7 @@ test("compacts any provider advertising /compact and appends unique timeline not
 
     assert.equal(h.sent.length, 1);
     assert.equal(h.sent[0].text, "/compact keep file paths");
+    assert.match((h.sent[0].options as { messageId?: string }).messageId ?? "", /^auto-compact:/);
     assert.equal(h.appended.length, 1);
     assert.equal(h.appended[0].item.id, "auto-compact-turn-99");
 
@@ -424,4 +456,158 @@ test("skips background, busy, and permission-blocked agents", async () => {
   } finally {
     h.dispose();
   }
+});
+
+test("recognizes only plugin-sent /compact rows as hideable", () => {
+  assert.equal(isAutoCompactMessage({ text: "/compact", messageId: "auto-compact:x" }), true);
+  assert.equal(
+    isAutoCompactMessage({ text: "/compact focus on files", clientMessageId: "auto-compact:y" }),
+    true,
+  );
+  assert.equal(isAutoCompactMessage({ text: "/compact", messageId: "user-1" }), false);
+  assert.equal(isAutoCompactMessage({ text: "hello", messageId: "auto-compact:x" }), false);
+});
+
+test("streams showCompactMessage setting and pushes changes", async () => {
+  assert.equal(DEFAULT_AUTO_COMPACT_SETTINGS.showCompactMessage, true);
+  const h = createHarness({ showCompactMessage: true });
+  try {
+    const events: Array<{ showCompactMessage: boolean }> = [];
+    const cleanup = await h.callSubscription(
+      compactClientSettingsWatch.name,
+      {},
+      {
+        push: async (event: { showCompactMessage: boolean }) => {
+          events.push(event);
+        },
+      },
+    );
+    assert.deepEqual(events, [{ showCompactMessage: true }]);
+
+    h.settingsValues.showCompactMessage = false;
+    await h.notifySettingsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(events, [
+      { showCompactMessage: true },
+      { showCompactMessage: false },
+    ]);
+
+    if (typeof cleanup === "function") cleanup();
+  } finally {
+    h.dispose();
+  }
+});
+
+test("deduplicates concurrent turn.after runs while readConfig is pending", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("race", {
+      id: "race",
+      provider: "claude",
+      model: "opus",
+      title: "Race",
+      usedTokens: 260_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "compact", kind: "command" }],
+    });
+
+    let release!: () => void;
+    h.setReadGate(new Promise<void>((r) => { release = r; }));
+
+    const p1 = h.fireTurnAfter("race", "completed", "t-1");
+    const p2 = h.fireTurnAfter("race", "completed", "t-2");
+    release();
+    await Promise.all([p1, p2]);
+
+    assert.equal(h.sent.length, 1);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("compacts again if an archived agent is later restored", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("restored", {
+      id: "restored",
+      provider: "claude",
+      model: "opus",
+      title: "Restored",
+      usedTokens: 260_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "compact", kind: "command" }],
+    });
+
+    await h.fireArchiveAfter("restored");
+    await h.fireTurnAfter("restored", "completed", "t-after-restore");
+
+    assert.equal(h.sent.length, 1);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("compactClientSettingsWatch delivers changes made during startup read", async () => {
+  const h = createHarness({ showCompactMessage: true });
+  try {
+    let release!: () => void;
+    h.setReadGate(new Promise<void>((r) => { release = r; }));
+
+    const events: Array<{ showCompactMessage: boolean }> = [];
+    const subPromise = h.callSubscription(
+      compactClientSettingsWatch.name,
+      {},
+      {
+        push: async (event: { showCompactMessage: boolean }) => {
+          events.push(event);
+        },
+      },
+    );
+
+    h.settingsValues.showCompactMessage = false;
+    await h.notifySettingsChanged("r-startup");
+    release();
+
+    const cleanup = await subPromise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(events.at(-1)?.showCompactMessage, false);
+    if (typeof cleanup === "function") cleanup();
+  } finally {
+    h.dispose();
+  }
+});
+
+test("installCompactMessageHider ignores late events after cleanup", () => {
+  let activeTransformers = 0;
+  let listener: ((event: { showCompactMessage: boolean }) => void) | null = null;
+  let released = false;
+
+  const mockClient: any = {
+    addTimelineTransformer: () => {
+      activeTransformers += 1;
+      return () => {
+        activeTransformers -= 1;
+      };
+    },
+    subscribe: (_contract: unknown, _input: unknown, onEvent: (e: { showCompactMessage: boolean }) => void) => {
+      listener = onEvent;
+      const cancel: any = () => {
+        released = true;
+      };
+      cancel.ready = Promise.resolve();
+      cancel.release = async () => {
+        released = true;
+      };
+      return cancel;
+    },
+  };
+
+  const stop = installCompactMessageHider(mockClient);
+  assert.equal(activeTransformers, 1);
+  stop();
+  assert.equal(released, true);
+  assert.equal(activeTransformers, 0);
+
+  (listener as ((e: { showCompactMessage: boolean }) => void) | null)?.({ showCompactMessage: false });
+  assert.equal(activeTransformers, 0);
 });

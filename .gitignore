@@ -4,3 +4,5 @@ test-evidence/
 dist/
 .DS_Store
 *.log
+CONTEXT.md
+CHAT_HISTORY.md

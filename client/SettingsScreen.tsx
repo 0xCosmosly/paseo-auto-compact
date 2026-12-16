@@ -62,7 +62,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   const [draftForced, setDraftForced] = useState("");
   const [draftInstructions, setDraftInstructions] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [toggleError, setToggleError] = useState<string | null>(null);
+  const [toggleFailed, setToggleFailed] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
   const hydratedRevision = useRef<string | null>(null);
@@ -132,6 +132,8 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           <SettingsAction
             label="Reset to defaults"
             actionLabel="Reset"
+            disabled={settings.saving}
+            error={settings.saveError ?? null}
             onPress={() => {
               void settings.reset();
             }}
@@ -144,19 +146,19 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   const values = settings.values;
 
   const handleToggle = async (patch: Partial<AutoCompactSettings>) => {
-    setToggleError(null);
+    setToggleFailed(false);
     setValidationError(null);
     setSaveFeedback(null);
     preserveDraftsOnNextRevision.current = true;
     const ok = await settings.save({ ...values, ...patch }, settings.revision);
     if (!ok) {
       preserveDraftsOnNextRevision.current = false;
-      setToggleError(settings.saveError ?? "Couldn't save switch change.");
+      setToggleFailed(true);
     }
   };
 
   const handleSaveRules = async () => {
-    setToggleError(null);
+    setToggleFailed(false);
     setValidationError(null);
     setSaveFeedback(null);
 
@@ -182,7 +184,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
     const cooldownRaw = draftCooldown.trim();
     const cooldown = /^\d+$/.test(cooldownRaw) ? Number(cooldownRaw) : NaN;
     if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > 10_000) {
-      setValidationError("Cooldown minutes must be a whole number (0 or higher).");
+      setValidationError("Cooldown minutes must be a whole number from 0 to 10,000.");
       return;
     }
 
@@ -228,14 +230,17 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   };
 
   const handleReset = async () => {
-    setToggleError(null);
+    setToggleFailed(false);
     setValidationError(null);
     setSaveFeedback(null);
+    const prevHydratedRevision = hydratedRevision.current;
+    preserveDraftsOnNextRevision.current = false;
+    hydratedRevision.current = null;
     const ok = await settings.reset();
     if (ok) {
-      preserveDraftsOnNextRevision.current = false;
-      hydratedRevision.current = null;
       void statusQuery.refetch();
+    } else {
+      hydratedRevision.current = prevHydratedRevision;
     }
   };
 
@@ -266,7 +271,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             hint="Quietly sends /compact when an idle turn finishes above its limit."
             value={values.enabled}
             disabled={settings.saving}
-            error={toggleError}
+            error={toggleFailed ? (settings.saveError ?? "Couldn't save switch change.") : null}
             onValueChange={(enabled) => {
               void handleToggle({ enabled });
             }}
@@ -278,6 +283,15 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             disabled={settings.saving}
             onValueChange={(showTimelineNotice) => {
               void handleToggle({ showTimelineNotice });
+            }}
+          />
+          <SettingsSwitch
+            label="Show /compact message in chat"
+            hint="Shows the automatic /compact command row in the timeline. Turn off to hide it. Manually typed /compact messages stay visible."
+            value={values.showCompactMessage}
+            disabled={settings.saving}
+            onValueChange={(showCompactMessage) => {
+              void handleToggle({ showCompactMessage });
             }}
           />
         </SettingsCard>

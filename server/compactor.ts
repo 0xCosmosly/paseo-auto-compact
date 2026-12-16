@@ -1,5 +1,12 @@
+import { randomUUID } from "node:crypto";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { compactStatusRpc, NOTICE_KIND, type NoticeData } from "../shared/rpc";
+import { autoCompactMessageId } from "../shared/compact-message";
+import {
+  compactClientSettingsWatch,
+  compactStatusRpc,
+  NOTICE_KIND,
+  type NoticeData,
+} from "../shared/rpc";
 import {
   autoCompactSettings,
   DEFAULT_AUTO_COMPACT_SETTINGS,
@@ -30,7 +37,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
   const states = loadAgentStates();
   const events = new EventLog();
   const inFlight = new Set<string>();
-  const archivedIds = new Set<string>();
+  const abortedWhileInFlight = new Set<string>();
   const commandCache = new Map<string, CommandProbeCacheEntry>();
   const modelWindowCache = new Map<string, ModelWindowCacheEntry>();
 
@@ -93,12 +100,13 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     if (useCache && existing && Date.now() - existing.checkedAt < COMMAND_CACHE_TTL_MS) {
       return existing;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const res = await Promise.race([
         ref.commands(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("commands() timed out")), 3_000),
-        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("commands() timed out")), 3_000);
+        }),
       ]);
       const hasCompact = (res.commands ?? []).some(
         (cmd) => cmd.name.replace(/^\//, "").trim().toLowerCase() === "compact",
@@ -109,7 +117,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         checkedAt: Date.now(),
       };
       // Only cache authoritative responses without errors so transient failures retry.
-      if (!entry.error && !archivedIds.has(ref.id)) {
+      if (!entry.error && !abortedWhileInFlight.has(ref.id)) {
         commandCache.set(key, entry);
       }
       return entry;
@@ -119,6 +127,8 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         error: err instanceof Error ? err.message : String(err),
         checkedAt: Date.now(),
       };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   };
 
@@ -145,17 +155,19 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     if (event.agent.background) return;
 
     const id = event.agent.id;
-    if (inFlight.has(id) || archivedIds.has(id)) return;
-
-    const cfg = await readConfig();
-    if (!cfg.enabled) return;
-    if (cfg.excludedProviders.includes(event.agent.provider)) return;
+    if (inFlight.has(id)) return;
 
     inFlight.add(id);
+    abortedWhileInFlight.delete(id);
     try {
+      const cfg = await readConfig();
+      if (abortedWhileInFlight.has(id)) return;
+      if (!cfg.enabled) return;
+      if (cfg.excludedProviders.includes(event.agent.provider)) return;
+
       const ref = paseo.agents.ref(id);
       await ref.refresh();
-      if (archivedIds.has(id)) return;
+      if (abortedWhileInFlight.has(id)) return;
 
       const snap = ref.current();
       if (!snap || snap.archivedAt || snap.background) return;
@@ -173,7 +185,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         model,
         snap.lastUsage?.contextWindowMaxTokens,
       );
-      if (archivedIds.has(id)) return;
+      if (abortedWhileInFlight.has(id)) return;
 
       const resolved = resolveThreshold(cfg, {
         provider: snap.provider,
@@ -190,7 +202,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       if (shrinkBaseline !== undefined && used < Math.round(resolved.threshold * 0.85)) {
         delete st.awaitingShrinkFrom;
         delete st.nextMinTokens;
-        if (!archivedIds.has(id)) {
+        if (!abortedWhileInFlight.has(id)) {
           states.set(id, st);
           saveAgentStates(states);
         }
@@ -200,7 +212,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
 
       // Never compact the /compact turn itself, even when cooldown and retry delta are 0.
       if (await wasCompactionTurn(ref, event.turnId)) return;
-      if (archivedIds.has(id)) return;
+      if (abortedWhileInFlight.has(id)) return;
 
       const minRetryTokens =
         st.awaitingShrinkFrom !== undefined
@@ -228,7 +240,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       const forced = cfg.forceCompactProviders.includes(snap.provider);
       if (!forced) {
         const probe = await probeCompactCommand(ref, snap.provider, true);
-        if (archivedIds.has(id)) return;
+        if (abortedWhileInFlight.has(id)) return;
         if (!probe.supported) {
           if (!st.loggedUnsupported) {
             st.loggedUnsupported = true;
@@ -261,9 +273,9 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
 
       await ref.send(commandText, {
         activeTurnBehavior: "queue",
-        messageId: event.turnId ? `auto-compact:${event.turnId}` : undefined,
+        messageId: autoCompactMessageId(event.turnId ?? randomUUID()),
       });
-      if (archivedIds.has(id)) return;
+      if (abortedWhileInFlight.has(id)) return;
 
       st.lastCompactedAt = Date.now();
       st.lastCompactedTokens = used;
@@ -324,17 +336,70 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       });
     } finally {
       inFlight.delete(id);
+      abortedWhileInFlight.delete(id);
     }
   });
 
   server.addHook("agent.archive.after", async (event) => {
-    archivedIds.add(event.agent.id);
+    if (inFlight.has(event.agent.id)) abortedWhileInFlight.add(event.agent.id);
     let changed = false;
     if (states.delete(event.agent.id)) changed = true;
     for (const key of commandCache.keys()) {
       if (key.startsWith(`${event.agent.id}:`)) commandCache.delete(key);
     }
     if (changed) saveAgentStates(states);
+  });
+
+  server.handle(compactClientSettingsWatch, async (_input, context) => {
+    if (context.signal?.aborted) return () => {};
+
+    let lastSent: boolean | undefined;
+    let latestDesired: boolean | undefined;
+    let flushing = false;
+    let unsub: (() => void) | undefined;
+
+    const flush = async () => {
+      if (flushing || context.signal?.aborted) return;
+      flushing = true;
+      try {
+        while (!context.signal?.aborted && latestDesired !== undefined && latestDesired !== lastSent) {
+          const next = latestDesired;
+          lastSent = next;
+          await context.push({ showCompactMessage: next });
+        }
+      } catch {
+        // Subscriber disconnected or plugin stopping.
+      } finally {
+        flushing = false;
+      }
+    };
+
+    const enqueue = (value: boolean) => {
+      latestDesired = value;
+      void flush();
+    };
+
+    unsub = settingsHandle.subscribe((state) => {
+      if (state.status === "ready") {
+        enqueue(state.values.showCompactMessage);
+      } else if (state.status === "invalid") {
+        enqueue(DEFAULT_AUTO_COMPACT_SETTINGS.showCompactMessage);
+      }
+    });
+
+    const initial = await readConfig();
+    if (context.signal?.aborted) {
+      unsub?.();
+      return () => {};
+    }
+    if (latestDesired === undefined) {
+      enqueue(initial.showCompactMessage);
+      await flush();
+    }
+
+    return () => {
+      unsub?.();
+    };
   });
 
   server.handle(compactStatusRpc, async ({ probeCommands, refresh }, { paseo }) => {
@@ -411,7 +476,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
 
   return () => {
     inFlight.clear();
-    archivedIds.clear();
+    abortedWhileInFlight.clear();
     commandCache.clear();
     modelWindowCache.clear();
   };

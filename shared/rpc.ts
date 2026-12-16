@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const NOTICE_KIND = "auto-compact-notice";
@@ -52,5 +52,13 @@ export const compactStatusRpc = defineRpc({
     enabled: z.boolean(),
     agents: z.array(agentDiagnosticSchema),
     recentEvents: z.array(recentEventSchema),
+  }),
+});
+
+export const compactClientSettingsWatch = defineSubscription({
+  name: "compact.client-settings",
+  input: z.object({}),
+  event: z.object({
+    showCompactMessage: z.boolean(),
   }),
 });

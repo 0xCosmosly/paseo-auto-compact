@@ -23,6 +23,7 @@ Requires Paseo 0.21.5 or later with plugins enabled. No accounts, tokens, or ext
 
 - **Enable auto-compact** (default on): sends `/compact` after an idle turn above the threshold.
 - **Show compact notice in timeline** (default on): adds a one-line note in the chat when compaction runs.
+- **Show /compact message in chat** (default on): shows the automatic `/compact` command row in the timeline; turn it off to hide it. Manually typed `/compact` messages stay visible.
 - **Max token cap** (default 250k): caps percentage-based limits so large-context models compact early.
 - **Window percentage** (default 70): percentage of the model context window used as the threshold.
 - **Unknown-window fallback** (default 150k): threshold used when a provider does not report its context window size.
