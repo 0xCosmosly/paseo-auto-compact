@@ -2,7 +2,8 @@
   "id": "paseo-auto-compact",
   "name": "Auto Compact",
   "description": "Automatically runs /compact on long chats before context fills up, across any AI provider.",
-  "media": ["assets/settings.png"],
+  "icon": "assets/icon.png",
+  "media": ["assets/settings.png", "assets/notice.png"],
   "requirements": {
     "paseo": ">=0.21.5"
   }
