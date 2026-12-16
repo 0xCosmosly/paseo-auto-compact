@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — 2026-12-15
+## 0.1.1 — 2026-12-15
 
 ### Added
 - **Show /compact message in chat** setting (default on) to hide plugin-sent `/compact` rows in real time while keeping manual `/compact` messages visible.

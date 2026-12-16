@@ -1,6 +1,6 @@
 {
   "name": "paseo-auto-compact",
-  "version": "0.2.0",
+  "version": "0.1.1",
   "description": "Paseo plugin that automatically runs /compact on long chats before context fills up, across any AI provider.",
   "license": "MIT",
   "repository": {
