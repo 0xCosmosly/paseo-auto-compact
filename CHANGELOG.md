@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 — 2026-12-16
+
+### Changed
+- **Show /compact message in chat** now defaults off, so plugin-sent `/compact` rows stay hidden on fresh installs while manually typed `/compact` messages remain visible.
+- Automatic compactions now render as one combined native-style divider (`Context compacted at 289k tokens (250k window limit)`) instead of a separate plugin chip plus Paseo's `Context compacted` marker. Manual compaction markers still render normally, and uninstalling the plugin restores Paseo's default marker.
+- Updated the Settings and chat notice screenshots for the combined divider and default-off `/compact` setting.
+
 ## 0.1.1 — 2026-12-15
 
 ### Added

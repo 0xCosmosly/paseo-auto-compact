@@ -62,3 +62,16 @@ export const compactClientSettingsWatch = defineSubscription({
     showCompactMessage: z.boolean(),
   }),
 });
+
+export const autoCompactWindowSchema = z.object({
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+});
+
+export const compactAutoWindowsWatch = defineSubscription({
+  name: "compact.auto-windows",
+  input: z.object({}),
+  event: z.object({
+    byAgent: z.record(z.string(), z.array(autoCompactWindowSchema)),
+  }),
+});

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { AutoCompactWindow } from "../shared/compaction-windows";
 
 export interface AgentCompactState {
   lastCompactedAt?: number;
@@ -9,6 +10,8 @@ export interface AgentCompactState {
   /** @deprecated Legacy precomputed threshold; normalized to awaitingShrinkFrom. */
   nextMinTokens?: number;
   loggedUnsupported?: boolean;
+  /** Recent auto-compactions that have a combined timeline notice row. */
+  autoCompactWindows?: AutoCompactWindow[];
 }
 
 export interface RecentCompactEvent {

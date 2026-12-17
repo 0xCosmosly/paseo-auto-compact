@@ -4,7 +4,7 @@ Paseo plugin that automatically runs `/compact` on long chats before context fil
 
 ![Auto Compact plugin settings in Paseo](assets/settings.png)
 
-![Auto-compacted timeline notice in a Paseo chat](assets/notice.png)
+![Combined compaction divider in a Paseo chat](assets/notice.png)
 
 ## What it does
 
@@ -12,6 +12,7 @@ Paseo plugin that automatically runs `/compact` on long chats before context fil
 - **Scales to each model:** Compacts at `70%` of a model's max window, capped at `250k` tokens (`150k` if unknown).
 - **Per-model and per-chat rules:** Override limits by thread label, model name, or provider in settings.
 - **Zero extra turns:** Sends `/compact` quietly when a turn finishes, with no pre-compact ask or post-compact resume messages, and can hide the automatic `/compact` command row from the chat timeline.
+- **One combined compaction divider:** Replaces Paseo's native compaction marker with a single divider showing the token count and limit, while manual `/compact` markers stay unchanged.
 - **Built-in loop guards:** Enforces a cooldown timer, no-shrink growth backoff, and skips `/compact` turns, background workers, and pending approvals.
 - **Settings & live check:** Includes a Paseo settings screen to tune rules, check which chats support `/compact`, and view recent events.
 
@@ -22,7 +23,7 @@ Built on the quiet pattern of **`getpaseo/agy-auto-compact`**, with threshold an
 - **Any provider, not Antigravity-only:** Unlike `agy-auto-compact` (hardcoded to Antigravity), this plugin detects `/compact` on Claude, Antigravity, OpenCode, or any provider exposing the command, plus force/exclude lists.
 - **Smart window caps, not one fixed number:** Scales `min(70% of window, 250k)` automatically instead of using a single `250k` constant, and supports `modelLimits`, `providerLimits`, and chat labels.
 - **Quiet interactive flow, no extra prompts:** Unlike `quuantum-studios/auto-compact`, it never injects `[compact-check]`, pre-compact save skills, or post-compact resume turns, and doesn't skip finished idle chats.
-- **Full settings UI & loop protection:** Adds a live Paseo settings screen, `/compact` compatibility probes, custom instructions, cooldown + no-shrink backoff, and a one-line timeline chip.
+- **Full settings UI & loop protection:** Adds a live Paseo settings screen, `/compact` compatibility probes, custom instructions, cooldown + no-shrink backoff, and one combined compaction divider.
 
 ## Who it's for
 
@@ -57,7 +58,7 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 ## FAQ
 
 **Does it add extra prompts or summaries to my chat history?**
-No. It sends `/compact` directly after an idle turn ends. The automatic `/compact` message is shown in the timeline by default and can be hidden in settings, and you can optionally add a subtle one-line notice when compaction runs.
+No. It sends `/compact` directly after an idle turn ends. The automatic `/compact` message is hidden from the timeline by default and can be shown in settings. Auto-compaction shows one combined divider with the token count and limit; turn it off in settings for Paseo's standard marker.
 
 **Why isn't one of my providers compacting?**
 Check **Live Agent Compatibility** in plugin settings. If a provider supports `/compact` without advertising it, add its provider ID to **Force /compact providers**.
@@ -72,7 +73,7 @@ Yes. Fill in **Optional /compact focus** in settings and the plugin sends `/comp
 
 ## For AI agents
 
-- **What this is:** TypeScript Paseo plugin (`server/` turn hook, loop guards, RPC; `client/` React Native settings screen & timeline chip; `shared/` settings & threshold resolver).
+- **What this is:** TypeScript Paseo plugin (`server/` turn hook, loop guards, RPC; `client/` React Native settings screen & timeline divider; `shared/` settings & threshold resolver).
 - **Typecheck and test:** `npm run typecheck && npm test`
 - **Entry points:** `index.server.ts` (daemon plugin) and `index.client.tsx` (app client plugin)
 - **Main files:** `shared/threshold.ts` (limit resolution & parsing), `shared/compact-message.ts` (auto-compact message matching), `server/compactor.ts` (`agent.turn.after` hook, `compact.status` RPC & client settings subscription), `server/state.ts` (persisted state), `client/SettingsScreen.tsx` (settings & live probe UI), `client/compact-message-hider.ts` (timeline transformer)

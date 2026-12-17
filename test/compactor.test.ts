@@ -7,7 +7,19 @@ import { installCompactMessageHider } from "../client/compact-message-hider";
 import { registerAutoCompact } from "../server/compactor";
 import { EventLog, getStatePath, loadAgentStates, saveAgentStates } from "../server/state";
 import { isAutoCompactMessage } from "../shared/compact-message";
-import { compactClientSettingsWatch, compactStatusRpc } from "../shared/rpc";
+import {
+  compactionMarkerDataFromItem,
+  compactionMarkerLabel,
+} from "../shared/compaction-marker";
+import {
+  historicalNoticeAutoCompactWindow,
+  isWithinAutoCompactWindow,
+} from "../shared/compaction-windows";
+import {
+  compactAutoWindowsWatch,
+  compactClientSettingsWatch,
+  compactStatusRpc,
+} from "../shared/rpc";
 import { DEFAULT_AUTO_COMPACT_SETTINGS, type AutoCompactSettings } from "../shared/settings";
 
 interface MockAgentState {
@@ -468,8 +480,176 @@ test("recognizes only plugin-sent /compact rows as hideable", () => {
   assert.equal(isAutoCompactMessage({ text: "hello", messageId: "auto-compact:x" }), false);
 });
 
+test("compaction marker data and labels match Paseo's native marker", () => {
+  assert.equal(compactionMarkerLabel(compactionMarkerDataFromItem({ status: "loading" })), "Compacting...");
+  assert.equal(
+    compactionMarkerLabel(compactionMarkerDataFromItem({ status: "completed" })),
+    "Context compacted",
+  );
+  assert.equal(
+    compactionMarkerLabel(
+      compactionMarkerDataFromItem({ status: "completed", trigger: "auto" }),
+    ),
+    "Context automatically compacted",
+  );
+  assert.equal(
+    compactionMarkerLabel(
+      compactionMarkerDataFromItem({ status: "completed", trigger: "manual" }),
+    ),
+    "Context manually compacted",
+  );
+  assert.equal(
+    compactionMarkerLabel(
+      compactionMarkerDataFromItem({ status: "completed", preTokens: 289_400 }),
+    ),
+    "Context compacted (289K tokens)",
+  );
+  assert.deepEqual(compactionMarkerDataFromItem({ status: "completed" }), {
+    status: "completed",
+    trigger: null,
+    preTokens: null,
+  });
+});
+
+test("matches compaction timestamps only inside auto-compact windows", () => {
+  const windows = [{ startedAt: 100_000, endedAt: 130_000 }];
+  assert.equal(isWithinAutoCompactWindow(99_000, windows), true);
+  assert.equal(isWithinAutoCompactWindow(95_000, windows), true);
+  assert.equal(isWithinAutoCompactWindow(94_000, windows), false);
+  assert.equal(isWithinAutoCompactWindow(120_000, windows), true);
+  assert.equal(isWithinAutoCompactWindow(131_000, windows), true);
+  assert.equal(isWithinAutoCompactWindow(131_500, windows), false);
+  assert.equal(isWithinAutoCompactWindow(120_000, []), false);
+
+  const open = [{ startedAt: 1_000, endedAt: null }];
+  assert.equal(isWithinAutoCompactWindow(1_000 + 15 * 60_000, open), true);
+  assert.equal(isWithinAutoCompactWindow(1_000 + 15 * 60_000 + 1, open), false);
+
+  // A stale late close cannot widen the window past the open bound.
+  const stale = [{ startedAt: 1_000, endedAt: 1_000 + 30 * 60_000 }];
+  assert.equal(isWithinAutoCompactWindow(1_000 + 20 * 60_000, stale), false);
+  assert.equal(isWithinAutoCompactWindow(1_000 + 15 * 60_000 + 1_000, stale), true);
+  assert.deepEqual(historicalNoticeAutoCompactWindow(1_000), {
+    startedAt: 1_000,
+    endedAt: 1_000 + 2 * 60_000,
+  });
+});
+
+test("publishes auto-compact windows and closes them on the /compact turn", async () => {
+  const h = createHarness();
+  try {
+    const events: Array<{ byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null }>> }> = [];
+    const cleanup = await h.callSubscription(compactAutoWindowsWatch.name, {}, {
+      push: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    });
+    assert.deepEqual(events.at(-1), { byAgent: {} });
+
+    h.agents.set("a1", {
+      id: "a1",
+      provider: "opencode",
+      model: "deepseek-v4",
+      title: "Window chat",
+      usedTokens: 289_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "compact", kind: "command" }],
+    });
+
+    await h.fireTurnAfter("a1", "completed", "turn-1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const windows = events.at(-1)?.byAgent.a1;
+    assert.equal(windows?.length, 1);
+    assert.equal(typeof windows?.[0].startedAt, "number");
+    assert.equal(windows?.[0].endedAt, null);
+
+    const agent = h.agents.get("a1")!;
+    agent.usedTokens = 140_000;
+    agent.tailEntries = [{ turnId: "compact-1", item: { type: "user_message", text: "/compact" } }];
+    await h.fireTurnAfter("a1", "completed", "compact-1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const closed = events.at(-1)?.byAgent.a1?.[0];
+    assert.equal(typeof closed?.endedAt, "number");
+    assert.ok((closed?.endedAt ?? 0) >= (closed?.startedAt ?? Infinity));
+    if (typeof cleanup === "function") cleanup();
+  } finally {
+    h.dispose();
+  }
+});
+
+test("closes an open auto-compact window even when auto-compact is disabled before the /compact turn", async () => {
+  const h = createHarness();
+  try {
+    const events: Array<{ byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null }>> }> = [];
+    const cleanup = await h.callSubscription(compactAutoWindowsWatch.name, {}, {
+      push: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    });
+    h.agents.set("a1", {
+      id: "a1",
+      provider: "opencode",
+      model: "deepseek-v4",
+      title: "Disabled mid-compact chat",
+      usedTokens: 289_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "compact", kind: "command" }],
+    });
+
+    await h.fireTurnAfter("a1", "completed", "turn-1");
+    const opened = events.at(-1)?.byAgent.a1?.[0];
+    assert.equal(opened?.endedAt, null);
+
+    h.settingsValues.enabled = false;
+    const agent = h.agents.get("a1")!;
+    agent.usedTokens = 140_000;
+    agent.tailEntries = [{ turnId: "compact-1", item: { type: "user_message", text: "/compact" } }];
+    await h.fireTurnAfter("a1", "completed", "compact-1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const closed = events.at(-1)?.byAgent.a1?.[0];
+    assert.equal(typeof closed?.endedAt, "number");
+    assert.equal(h.sent.length, 1);
+    if (typeof cleanup === "function") cleanup();
+  } finally {
+    h.dispose();
+  }
+});
+
+test("does not record an auto-compact window when timeline notices are off", async () => {
+  const h = createHarness({ showTimelineNotice: false });
+  try {
+    const events: Array<{ byAgent: Record<string, unknown> }> = [];
+    const cleanup = await h.callSubscription(compactAutoWindowsWatch.name, {}, {
+      push: async (event: { byAgent: Record<string, unknown> }) => {
+        events.push(event);
+      },
+    });
+
+    h.agents.set("a1", {
+      id: "a1",
+      provider: "opencode",
+      model: "deepseek-v4",
+      title: "No notice chat",
+      usedTokens: 289_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "compact", kind: "command" }],
+    });
+
+    await h.fireTurnAfter("a1", "completed", "turn-1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.appended.length, 0);
+    assert.deepEqual(events.at(-1), { byAgent: {} });
+    if (typeof cleanup === "function") cleanup();
+  } finally {
+    h.dispose();
+  }
+});
+
 test("streams showCompactMessage setting and pushes changes", async () => {
-  assert.equal(DEFAULT_AUTO_COMPACT_SETTINGS.showCompactMessage, true);
+  assert.equal(DEFAULT_AUTO_COMPACT_SETTINGS.showCompactMessage, false);
   const h = createHarness({ showCompactMessage: true });
   try {
     const events: Array<{ showCompactMessage: boolean }> = [];
@@ -575,6 +755,38 @@ test("compactClientSettingsWatch delivers changes made during startup read", asy
   } finally {
     h.dispose();
   }
+});
+
+test("installCompactMessageHider hides plugin /compact rows by default", () => {
+  let transformer: any = null;
+
+  const mockClient: any = {
+    addTimelineTransformer: (registration: any) => {
+      transformer = registration;
+      return () => {};
+    },
+    subscribe: () => {
+      const cancel: any = () => {};
+      cancel.ready = Promise.resolve();
+      cancel.release = async () => {};
+      return cancel;
+    },
+  };
+
+  const stop = installCompactMessageHider(mockClient);
+  assert.deepEqual(
+    transformer.transform({
+      item: { type: "user_message", text: "/compact", messageId: "auto-compact:x" },
+    }),
+    { items: [] },
+  );
+  assert.equal(
+    transformer.transform({
+      item: { type: "user_message", text: "/compact", messageId: "user-1" },
+    }),
+    undefined,
+  );
+  stop();
 });
 
 test("installCompactMessageHider ignores late events after cleanup", () => {

@@ -278,7 +278,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="Show compact notice in timeline"
-            hint="Adds a one-line note in the chat when auto-compaction runs."
+            hint="Shows one combined divider with tokens and limit when auto-compaction runs."
             value={values.showTimelineNotice}
             disabled={settings.saving}
             onValueChange={(showTimelineNotice) => {
@@ -287,7 +287,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="Show /compact message in chat"
-            hint="Shows the automatic /compact command row in the timeline. Turn off to hide it. Manually typed /compact messages stay visible."
+            hint="Off by default. Turn on to show the automatic /compact command row in the timeline. Manually typed /compact messages stay visible."
             value={values.showCompactMessage}
             disabled={settings.saving}
             onValueChange={(showCompactMessage) => {

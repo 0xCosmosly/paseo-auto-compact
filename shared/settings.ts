@@ -20,7 +20,7 @@ export const autoCompactSettingsSchema = z.object({
   forceCompactProviders: z.array(z.string()).default([]),
   compactInstructions: z.string().default(""),
   showTimelineNotice: z.boolean().default(true),
-  showCompactMessage: z.boolean().default(true),
+  showCompactMessage: z.boolean().default(false),
 });
 
 export type AutoCompactSettings = z.infer<typeof autoCompactSettingsSchema>;

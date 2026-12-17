@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { autoCompactMessageId } from "../shared/compact-message";
 import {
+  compactAutoWindowsWatch,
   compactClientSettingsWatch,
   compactStatusRpc,
   NOTICE_KIND,
   type NoticeData,
 } from "../shared/rpc";
+import { autoCompactWindowEffectiveEnd } from "../shared/compaction-windows";
 import {
   autoCompactSettings,
   DEFAULT_AUTO_COMPACT_SETTINGS,
@@ -31,6 +33,7 @@ interface ModelWindowCacheEntry {
 
 const COMMAND_CACHE_TTL_MS = 5 * 60_000;
 const MODEL_WINDOW_CACHE_TTL_MS = 10 * 60_000;
+const MAX_STORED_AUTO_WINDOWS = 25;
 
 export function registerAutoCompact(server: PluginServerContext): () => void {
   const settingsHandle = server.registerSettings(autoCompactSettings);
@@ -40,6 +43,41 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
   const abortedWhileInFlight = new Set<string>();
   const commandCache = new Map<string, CommandProbeCacheEntry>();
   const modelWindowCache = new Map<string, ModelWindowCacheEntry>();
+  const autoWindowWatchers = new Set<() => void>();
+
+  const buildAutoWindowsEvent = () => {
+    const byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null }>> = {};
+    for (const [agentId, st] of states) {
+      if (!st.autoCompactWindows?.length) continue;
+      byAgent[agentId] = st.autoCompactWindows.map((window) => ({
+        startedAt: window.startedAt,
+        endedAt: window.endedAt ?? null,
+      }));
+    }
+    return { byAgent };
+  };
+
+  const notifyAutoWindows = () => {
+    for (const watcher of [...autoWindowWatchers]) watcher();
+  };
+
+  const closeOpenAutoCompactWindows = (agentId: string): boolean => {
+    const st = states.get(agentId);
+    if (!st?.autoCompactWindows?.length) return false;
+    let changed = false;
+    const now = Date.now();
+    for (const window of st.autoCompactWindows) {
+      if (window.endedAt == null) {
+        window.endedAt = Math.min(now, autoCompactWindowEffectiveEnd(window));
+        changed = true;
+      }
+    }
+    if (changed) {
+      saveAgentStates(states);
+      notifyAutoWindows();
+    }
+    return changed;
+  };
 
   const readConfig = async (): Promise<AutoCompactSettings> => {
     try {
@@ -151,10 +189,16 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
   };
 
   server.addHook("agent.turn.after", async (event, { paseo }) => {
-    if (event.outcome.kind !== "completed") return;
+    const id = event.agent.id;
+    if (event.outcome.kind !== "completed") {
+      closeOpenAutoCompactWindows(id);
+      return;
+    }
+    // The /compact turn is the next turn after the plugin opens a window.
+    // Close it before any guard can return early (disabled, busy, background, etc.).
+    closeOpenAutoCompactWindows(id);
     if (event.agent.background) return;
 
-    const id = event.agent.id;
     if (inFlight.has(id)) return;
 
     inFlight.add(id);
@@ -174,6 +218,16 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       if (snap.activeTurn || snap.nextTurnPending || snap.status === "running") return;
       if ((snap.pendingPermissions?.length ?? 0) > 0) return;
       if ((snap.waitingOn ?? 0) > 0 || (snap.backgroundWork?.runningCount ?? 0) > 0) return;
+
+      let compactionTurnChecked = false;
+      let compactionTurn = false;
+      const checkCompactionTurn = async (): Promise<boolean> => {
+        if (!compactionTurnChecked) {
+          compactionTurnChecked = true;
+          compactionTurn = await wasCompactionTurn(ref, event.turnId);
+        }
+        return compactionTurn;
+      };
 
       const used = snap.lastUsage?.contextWindowUsedTokens ?? 0;
       if (!Number.isFinite(used) || used <= 0) return;
@@ -211,7 +265,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       if (used < resolved.threshold) return;
 
       // Never compact the /compact turn itself, even when cooldown and retry delta are 0.
-      if (await wasCompactionTurn(ref, event.turnId)) return;
+      if (await checkCompactionTurn()) return;
       if (abortedWhileInFlight.has(id)) return;
 
       const minRetryTokens =
@@ -277,13 +331,22 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       });
       if (abortedWhileInFlight.has(id)) return;
 
-      st.lastCompactedAt = Date.now();
+      const compactedAt = Date.now();
+      st.lastCompactedAt = compactedAt;
       st.lastCompactedTokens = used;
       st.awaitingShrinkFrom = used;
       delete st.nextMinTokens;
       st.loggedUnsupported = false;
+      let noticeWindowStart: number | null = null;
+      if (cfg.showTimelineNotice) {
+        noticeWindowStart = compactedAt;
+        const windows = st.autoCompactWindows ?? [];
+        windows.push({ startedAt: compactedAt, endedAt: null });
+        st.autoCompactWindows = windows.slice(-MAX_STORED_AUTO_WINDOWS);
+      }
       states.set(id, st);
       saveAgentStates(states);
+      notifyAutoWindows();
 
       console.log(
         `[auto-compact] compacted ${id.slice(0, 8)} (${snap.provider}${model ? "/" + model : ""}) at ${used} >= ${resolved.threshold} (${resolved.source})`,
@@ -300,7 +363,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         threshold: resolved.threshold,
       });
 
-      if (cfg.showTimelineNotice) {
+      if (cfg.showTimelineNotice && noticeWindowStart !== null) {
         const data: NoticeData = {
           tokens: used,
           threshold: resolved.threshold,
@@ -318,6 +381,15 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
           });
         } catch (err) {
           console.error("[auto-compact] failed to append timeline notice:", err);
+          const current = states.get(id);
+          if (current?.autoCompactWindows) {
+            current.autoCompactWindows = current.autoCompactWindows.filter(
+              (window) => window.startedAt !== noticeWindowStart,
+            );
+            if (current.autoCompactWindows.length === 0) delete current.autoCompactWindows;
+            saveAgentStates(states);
+            notifyAutoWindows();
+          }
         }
       }
     } catch (err) {
@@ -347,7 +419,54 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     for (const key of commandCache.keys()) {
       if (key.startsWith(`${event.agent.id}:`)) commandCache.delete(key);
     }
-    if (changed) saveAgentStates(states);
+    if (changed) {
+      saveAgentStates(states);
+      notifyAutoWindows();
+    }
+  });
+
+  server.handle(compactAutoWindowsWatch, async (_input, context) => {
+    if (context.signal?.aborted) return () => {};
+
+    let stopped = false;
+    let flushing = false;
+    let dirty = false;
+
+    const flush = async () => {
+      if (stopped || context.signal?.aborted) return;
+      if (flushing) {
+        dirty = true;
+        return;
+      }
+      flushing = true;
+      try {
+        do {
+          dirty = false;
+          await context.push(buildAutoWindowsEvent());
+        } while (dirty && !stopped && !context.signal?.aborted);
+      } catch {
+        // Subscriber disconnected or plugin stopping.
+      } finally {
+        flushing = false;
+      }
+    };
+
+    const onUpdate = () => {
+      dirty = true;
+      void flush();
+    };
+
+    autoWindowWatchers.add(onUpdate);
+    await flush();
+    if (context.signal?.aborted) {
+      autoWindowWatchers.delete(onUpdate);
+      return () => {};
+    }
+
+    return () => {
+      stopped = true;
+      autoWindowWatchers.delete(onUpdate);
+    };
   });
 
   server.handle(compactClientSettingsWatch, async (_input, context) => {
