@@ -24,10 +24,11 @@ export function InlineNotice({
 }) {
   const limit = `${formatTokensShort(threshold)} ${source} limit`;
   const label = layout.compact
-    ? `Compacted at ${formatTokensShort(tokens)} tokens (${limit})`
+    ? `Compacted at ${formatTokensShort(tokens)} (${limit})`
     : `Context compacted at ${formatTokensShort(tokens)} tokens (${limit})`;
   const fontScale = Math.max(theme.fontSize?.base ?? 14, 12) / 14;
   const inset = Math.round(8 * fontScale);
+  const textSize = Math.max((theme.fontSize?.sm ?? 12) + 1, 12);
 
   return (
     <View
@@ -52,14 +53,14 @@ export function InlineNotice({
           maxWidth: "100%",
         }}
       >
-        <Icon name="Scissors" size={12} color={theme.colors.foregroundMuted} />
+        <Icon name="Scissors" size={14} color={theme.colors.foregroundMuted} />
         <Text
           numberOfLines={layout.compact ? 2 : 1}
           ellipsizeMode="tail"
           style={{
             flexShrink: 1,
             color: theme.colors.foregroundMuted,
-            fontSize: Math.max(theme.fontSize?.sm ?? 12, 11),
+            fontSize: textSize,
           }}
         >
           {label}

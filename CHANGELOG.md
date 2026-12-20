@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+### Fixed
+- Matched the auto-compaction notice text size and scissors icon to the turn footer's "Worked for" line. The compact label now reads `Compacted at 346k (250k window limit)` so it stays on one line on narrow phones.
+
+### Changed
+- Refreshed `assets/notice.png` for the larger notice text.
+
 ## 0.2.0 — 2026-12-19
 
 ### Added
