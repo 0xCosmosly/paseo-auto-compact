@@ -2,17 +2,17 @@
 
 Paseo plugin that automatically runs `/compact` on long chats before context fills up, across any AI provider.
 
-![Auto Compact plugin settings in Paseo](assets/settings.png)
+![Auto compaction notice below the turn footer in a Paseo chat](assets/notice.png)
 
-![Combined compaction divider in a Paseo chat](assets/notice.png)
+![Auto Compact plugin settings in Paseo](assets/settings.png)
 
 ## What it does
 
 - **Works with any provider:** Automatically checks if an active chat supports `/compact`, without hardcoding providers.
 - **Scales to each model:** Compacts at `70%` of a model's max window, capped at `250k` tokens (`150k` if unknown).
-- **Per-model and per-chat rules:** Override limits by thread label, model name, or provider in settings.
+- **Per-model and per-chat rules:** Override limits by thread label, model name, or provider in settings, or click the switch on the **Auto-compact** pill above the composer to toggle one chat. Click anywhere else on the pill, right-click it on desktop, or long-press it on iOS/Android for quick per-chat settings, threshold override, and auto-compact status.
 - **Zero extra turns:** Sends `/compact` quietly when a turn finishes, with no pre-compact ask or post-compact resume messages, and can hide the automatic `/compact` command row from the chat timeline.
-- **One combined compaction divider:** Replaces Paseo's native compaction marker with a single divider showing the token count and limit, while manual `/compact` markers stay unchanged.
+- **One combined compaction notice:** Replaces Paseo's native compaction marker with a single line below the finished turn's "Worked for ..." footer, left-aligned to the chat content and showing the token count and limit, while manual `/compact` markers stay unchanged.
 - **Built-in loop guards:** Enforces a cooldown timer, no-shrink growth backoff, and skips `/compact` turns, background workers, and pending approvals.
 - **Settings & live check:** Includes a Paseo settings screen to tune rules, check which chats support `/compact`, and view recent events.
 
@@ -23,7 +23,7 @@ Built on the quiet pattern of **`getpaseo/agy-auto-compact`**, with threshold an
 - **Any provider, not Antigravity-only:** Unlike `agy-auto-compact` (hardcoded to Antigravity), this plugin detects `/compact` on Claude, Antigravity, OpenCode, or any provider exposing the command, plus force/exclude lists.
 - **Smart window caps, not one fixed number:** Scales `min(70% of window, 250k)` automatically instead of using a single `250k` constant, and supports `modelLimits`, `providerLimits`, and chat labels.
 - **Quiet interactive flow, no extra prompts:** Unlike `quuantum-studios/auto-compact`, it never injects `[compact-check]`, pre-compact save skills, or post-compact resume turns, and doesn't skip finished idle chats.
-- **Full settings UI & loop protection:** Adds a live Paseo settings screen, `/compact` compatibility probes, custom instructions, cooldown + no-shrink backoff, and one combined compaction divider.
+- **Full settings UI & loop protection:** Adds a live Paseo settings screen, `/compact` compatibility probes, custom instructions, cooldown + no-shrink backoff, and one combined compaction notice.
 
 ## Who it's for
 
@@ -48,7 +48,7 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 1. Enable plugins in Paseo and install this plugin.
 2. Open **Settings → Plugins → Auto Compact** to keep the `70% / 250k cap` defaults or add model and provider rules.
 3. Click **Refresh** under **Live Agent Compatibility** to see which active chats advertise `/compact` and what limit each uses.
-4. Optionally add `autocompact=off` or `autocompact.threshold=180k` labels to any thread to override settings per chat.
+4. Click the switch on the **Auto-compact** pill above the composer to toggle auto-compact for the current chat. Click elsewhere on the pill, right-click it (desktop), or long-press it (iOS/Android) to open quick settings for that chat: threshold override (enter a token count like `180k`, `1.5m`, or `250000`, or leave blank to use global rules), Clear (threshold only), Reset chat (threshold and pill off state), status, and a link to full settings. You can also add `autocompact=off` / `autocompact.threshold=180k` labels.
 
 ## Requirements
 
@@ -58,7 +58,7 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 ## FAQ
 
 **Does it add extra prompts or summaries to my chat history?**
-No. It sends `/compact` directly after an idle turn ends. The automatic `/compact` message is hidden from the timeline by default and can be shown in settings. Auto-compaction shows one combined divider with the token count and limit; turn it off in settings for Paseo's standard marker.
+No. It sends `/compact` directly after an idle turn ends. The automatic `/compact` message is hidden from the timeline by default and can be shown in settings. Auto-compaction shows one combined notice line below the turn's "Worked for ..." footer, left-aligned to the chat content, with the token count and limit; turn it off in settings for Paseo's standard marker. Uninstalling the plugin restores Paseo's normal compaction marker and footer rendering. The notice is rendered from Paseo's compaction marker rather than saved as a plugin row; notice rows saved by older versions can still show Paseo's unavailable-item placeholder once the plugin is disabled.
 
 **Why isn't one of my providers compacting?**
 Check **Live Agent Compatibility** in plugin settings. If a provider supports `/compact` without advertising it, add its provider ID to **Force /compact providers**.

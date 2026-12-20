@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0 — 2026-12-19
+
+### Added
+- **Auto-compact** composer pill with an iOS-style switch above each chat's composer, toggling auto-compact for that chat through plugin-owned agent metadata.
+- Clicking anywhere on the pill outside the switch, right-clicking (desktop), or long-pressing (iOS/Android) opens quick settings for that chat, centered above the pill on wide layouts (bottom sheet on compact layouts): token-threshold override, **Clear** (threshold only), **Reset chat** (threshold and pill off state), link to settings, and plugin-specific status (trigger rule, headroom/guards, `/compact` support, last auto-compaction) without repeating Paseo's native context meter.
+
+### Fixed
+- **Open settings** in the per-chat quick-settings popover now opens the plugin's Auto Compact settings screen instead of trying to navigate to an unregistered plugin surface.
+- Automatic compaction notices now render from Paseo's native compaction marker using saved auto-compact window data, instead of storing a plugin timeline row. Disabling or uninstalling the plugin no longer leaves Paseo's unavailable-item placeholder for new auto-compactions. Notice rows saved by older versions still cannot be removed because Paseo has no plugin timeline-row delete API.
+- Auto-compaction notice placement and left alignment scale with Paseo's base font size, sitting below the turn footer in the gap before the next message and staying below the footer when the `/compact` message is shown.
+- On compact mobile layouts, the compaction notice uses a shorter label that fits narrow screens and wraps instead of truncating, so it no longer overlaps or crowds the next message.
+- Chat threshold input now shows accepted token formats (`180k`, `1.5m`, `250000`; `10k–10M`) and that leaving it blank uses global rules.
+
+### Changed
+- Automatic compaction's combined timeline notice now renders below the finished turn's native "Worked for ..." footer, left-aligned to the chat content, instead of as a separate centered divider. Removing the plugin unregisters the timeline transform and renderer so Paseo's native compaction marker and turn footer render normally again.
+- Refreshed the chat notice screenshot and README wording for the below-footer notice, and updated the settings hint wording.
+
 ## 0.1.2 — 2026-12-16
 
 ### Changed

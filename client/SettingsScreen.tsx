@@ -278,7 +278,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="Show compact notice in timeline"
-            hint="Shows one combined divider with tokens and limit when auto-compaction runs."
+            hint="Shows one combined notice with tokens and limit when auto-compaction runs."
             value={values.showTimelineNotice}
             disabled={settings.saving}
             onValueChange={(showTimelineNotice) => {
@@ -299,7 +299,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
 
       <SettingsSection
         title="Thresholds & Guards"
-        info="Order used: thread label → model rule → provider rule → percentage of model limit (capped) → fallback."
+        info="Order used: chat override → thread label → model rule → provider rule → percentage of model limit (capped) → fallback."
       >
         <SettingsCard>
           <SettingsInput

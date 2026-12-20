@@ -1,6 +1,10 @@
+import type { NoticeData } from "./rpc";
+
 export interface AutoCompactWindow {
   startedAt: number;
   endedAt?: number | null;
+  /** Notice text data for new auto-compactions rendered at the native marker row. */
+  notice?: NoticeData;
 }
 
 export const AUTO_COMPACT_WINDOW_START_TOLERANCE_MS = 5_000;
@@ -18,16 +22,13 @@ export function historicalNoticeAutoCompactWindow(startedAt: number): AutoCompac
   return { startedAt, endedAt: startedAt + AUTO_COMPACT_HISTORICAL_NOTICE_WINDOW_MS };
 }
 
-/**
- * Whether a native Paseo compaction timeline item belongs to an automatic
- * /compact that the plugin triggered and annotated with its own notice row.
- */
-export function isWithinAutoCompactWindow(
+/** Finds the automatic compaction window that owns a native compaction marker timestamp. */
+export function findAutoCompactWindow(
   timestampMs: number,
   windows: readonly AutoCompactWindow[] | undefined | null,
-): boolean {
-  if (!windows || windows.length === 0) return false;
-  return windows.some((window) => {
+): AutoCompactWindow | undefined {
+  if (!windows || windows.length === 0) return undefined;
+  return windows.find((window) => {
     const start = window.startedAt - AUTO_COMPACT_WINDOW_START_TOLERANCE_MS;
     const end =
       window.endedAt == null
@@ -35,4 +36,15 @@ export function isWithinAutoCompactWindow(
         : autoCompactWindowEffectiveEnd(window) + AUTO_COMPACT_WINDOW_END_TOLERANCE_MS;
     return timestampMs >= start && timestampMs <= end;
   });
+}
+
+/**
+ * Whether a native Paseo compaction timeline item belongs to an automatic
+ * /compact that the plugin triggered.
+ */
+export function isWithinAutoCompactWindow(
+  timestampMs: number,
+  windows: readonly AutoCompactWindow[] | undefined | null,
+): boolean {
+  return findAutoCompactWindow(timestampMs, windows) !== undefined;
 }

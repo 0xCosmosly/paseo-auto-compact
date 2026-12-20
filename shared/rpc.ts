@@ -6,7 +6,7 @@ export const NOTICE_KIND = "auto-compact-notice";
 export const noticeDataSchema = z.object({
   tokens: z.number(),
   threshold: z.number(),
-  source: z.enum(["off", "label", "model", "provider", "window", "default"]),
+  source: z.enum(["off", "thread", "label", "model", "provider", "window", "default"]),
   provider: z.string(),
   model: z.string().nullable(),
 });
@@ -22,12 +22,14 @@ export const agentDiagnosticSchema = z.object({
   usedTokens: z.number().nullable(),
   maxTokens: z.number().nullable(),
   threshold: z.number().nullable(),
-  thresholdSource: z.enum(["off", "label", "model", "provider", "window", "default"]),
+  thresholdSource: z.enum(["off", "thread", "label", "model", "provider", "window", "default"]),
   matchedRule: z.string().nullable(),
   supportsCompact: z.boolean().nullable(),
   compactMode: z.enum(["command", "forced", "unsupported", "unknown"]),
   commandError: z.string().nullable(),
   lastCompactedAt: z.number().nullable(),
+  awaitingShrinkFrom: z.number().nullable(),
+  cooldownUntil: z.number().nullable(),
 });
 
 export const recentEventSchema = z.object({
@@ -45,6 +47,7 @@ export const recentEventSchema = z.object({
 export const compactStatusRpc = defineRpc({
   name: "compact.status",
   input: z.object({
+    agentId: z.string().optional(),
     probeCommands: z.boolean().default(true),
     refresh: z.boolean().default(false),
   }),
@@ -66,6 +69,7 @@ export const compactClientSettingsWatch = defineSubscription({
 export const autoCompactWindowSchema = z.object({
   startedAt: z.number(),
   endedAt: z.number().nullable(),
+  notice: noticeDataSchema.optional(),
 });
 
 export const compactAutoWindowsWatch = defineSubscription({

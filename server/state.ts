@@ -40,7 +40,17 @@ export function loadAgentStates(statePath = getStatePath()): Map<string, AgentCo
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
         if (value && typeof value === "object" && !Array.isArray(value)) {
-          map.set(id, value as AgentCompactState);
+          const state = value as AgentCompactState;
+          if (state.nextMinTokens !== undefined) {
+            if (state.awaitingShrinkFrom === undefined) {
+              const baseline = state.lastCompactedTokens ?? state.nextMinTokens;
+              if (typeof baseline === "number" && Number.isFinite(baseline)) {
+                state.awaitingShrinkFrom = baseline;
+              }
+            }
+            delete state.nextMinTokens;
+          }
+          map.set(id, state);
         }
       }
     }

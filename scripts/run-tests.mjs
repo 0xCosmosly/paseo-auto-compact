@@ -30,10 +30,13 @@ try {
   const files = [
     "shared/rpc.ts",
     "shared/settings.ts",
+    "shared/thread-toggle.ts",
+    "shared/thread-status.ts",
     "shared/threshold.ts",
     "server/state.ts",
     "server/compactor.ts",
     "test/threshold.test.ts",
+    "test/thread-status.test.ts",
     "test/compactor.test.ts",
   ];
   execFileSync(
@@ -58,7 +61,12 @@ try {
   rewriteRelativeImports(outDir);
   const res = spawnSync(
     process.execPath,
-    ["--test", path.join(outDir, "test", "threshold.test.js"), path.join(outDir, "test", "compactor.test.js")],
+    [
+      "--test",
+      path.join(outDir, "test", "threshold.test.js"),
+      path.join(outDir, "test", "thread-status.test.js"),
+      path.join(outDir, "test", "compactor.test.js"),
+    ],
     { stdio: "inherit" },
   );
   process.exitCode = res.status ?? 1;

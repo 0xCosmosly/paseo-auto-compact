@@ -8,6 +8,14 @@ import {
   parseTokenInput,
   resolveThreshold,
 } from "../shared/threshold";
+import {
+  AUTO_COMPACT_DISABLED_METADATA_KEY,
+  AUTO_COMPACT_THRESHOLD_METADATA_KEY,
+  autoCompactLockedReason,
+  getThreadThresholdOverride,
+  hasThreadThresholdMetadata,
+  isAutoCompactDisabledByThread,
+} from "../shared/thread-toggle";
 
 test("parseTokenInput parses numbers and k/m suffixes", () => {
   assert.equal(parseTokenInput("250k"), 250_000);
@@ -26,6 +34,27 @@ test("formatTokensShort and formatTokensExact format cleanly without round-trip 
   for (const val of [125_500, 250_000, 1_250_000, 1_500_000, 2_000_000]) {
     assert.equal(parseTokenInput(formatTokensExact(val)), val);
   }
+});
+
+test("hasThreadThresholdMetadata detects stored values even when invalid", () => {
+  assert.equal(hasThreadThresholdMetadata(null), false);
+  assert.equal(hasThreadThresholdMetadata({}), false);
+  assert.equal(
+    hasThreadThresholdMetadata({ [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 180_000 }),
+    true,
+  );
+  assert.equal(
+    hasThreadThresholdMetadata({ [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 5_000 }),
+    true,
+  );
+  assert.equal(
+    hasThreadThresholdMetadata({ [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: "180k" }),
+    true,
+  );
+  assert.equal(
+    hasThreadThresholdMetadata({ [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: null }),
+    false,
+  );
 });
 
 test("parseLimitMap rejects duplicate keys and prototype-polluting keys", () => {
@@ -67,6 +96,113 @@ test("resolveThreshold falls back to defaultThreshold when window is unknown", (
   });
   assert.equal(res.threshold, 150_000);
   assert.equal(res.source, "default");
+});
+
+test("resolveThreshold disables chats toggled off in the composer", () => {
+  const cfg = {
+    ...DEFAULT_AUTO_COMPACT_SETTINGS,
+    modelLimits: { opus: 220_000 },
+  };
+  const metadata = { [AUTO_COMPACT_DISABLED_METADATA_KEY]: true };
+  assert.equal(isAutoCompactDisabledByThread(metadata), true);
+  assert.equal(isAutoCompactDisabledByThread({ [AUTO_COMPACT_DISABLED_METADATA_KEY]: false }), false);
+  assert.equal(isAutoCompactDisabledByThread({}), false);
+
+  const off = resolveThreshold(cfg, {
+    provider: "claude",
+    model: "claude-opus-5-5",
+    labels: { "autocompact.threshold": "180k" },
+    metadata,
+  });
+  assert.equal(off.threshold, null);
+  assert.equal(off.source, "off");
+  assert.equal(off.matchedRule, `metadata:${AUTO_COMPACT_DISABLED_METADATA_KEY}`);
+
+  const on = resolveThreshold(cfg, {
+    provider: "claude",
+    model: "claude-opus-5-5",
+    metadata: { [AUTO_COMPACT_DISABLED_METADATA_KEY]: null },
+  });
+  assert.equal(on.threshold, 220_000);
+  assert.equal(on.source, "model");
+});
+
+test("per-chat threshold metadata overrides labels and model rules but not off states", () => {
+  const cfg = {
+    ...DEFAULT_AUTO_COMPACT_SETTINGS,
+    modelLimits: { opus: 220_000 },
+  };
+  const metadata = { [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 180_000 };
+  assert.equal(getThreadThresholdOverride(metadata), 180_000);
+  assert.equal(getThreadThresholdOverride({ [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 5_000 }), null);
+  assert.equal(getThreadThresholdOverride({ [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: "180k" }), null);
+
+  const override = resolveThreshold(cfg, {
+    provider: "claude",
+    model: "claude-opus-5-5",
+    labels: { "autocompact.threshold": "200k" },
+    metadata,
+  });
+  assert.equal(override.threshold, 180_000);
+  assert.equal(override.source, "thread");
+  assert.equal(override.matchedRule, `metadata:${AUTO_COMPACT_THRESHOLD_METADATA_KEY}`);
+
+  const invalidOverride = resolveThreshold(cfg, {
+    provider: "claude",
+    model: "claude-opus-5-5",
+    labels: { "autocompact.threshold": "200k" },
+    metadata: { [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 5_000 },
+  });
+  assert.equal(invalidOverride.threshold, 200_000);
+  assert.equal(invalidOverride.source, "label");
+
+  const disabled = resolveThreshold(cfg, {
+    provider: "claude",
+    model: "claude-opus-5-5",
+    metadata: {
+      [AUTO_COMPACT_DISABLED_METADATA_KEY]: true,
+      [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 180_000,
+    },
+  });
+  assert.equal(disabled.threshold, null);
+  assert.equal(disabled.source, "off");
+
+  const labelOff = resolveThreshold(cfg, {
+    provider: "claude",
+    model: "claude-opus-5-5",
+    labels: { autocompact: "off" },
+    metadata,
+  });
+  assert.equal(labelOff.threshold, null);
+  assert.equal(labelOff.source, "off");
+});
+
+test("autoCompactLockedReason reports global, excluded-provider, and label locks", () => {
+  assert.match(
+    autoCompactLockedReason({ enabled: false, provider: "claude", excludedProviders: [] }) ?? "",
+    /off in Auto Compact settings/,
+  );
+  assert.match(
+    autoCompactLockedReason({
+      enabled: true,
+      provider: "codex",
+      excludedProviders: ["codex"],
+    }) ?? "",
+    /provider "codex" is excluded/,
+  );
+  assert.match(
+    autoCompactLockedReason({
+      enabled: true,
+      provider: "claude",
+      excludedProviders: [],
+      labels: { autocompact: "off" },
+    }) ?? "",
+    /autocompact=off label/,
+  );
+  assert.equal(
+    autoCompactLockedReason({ enabled: true, provider: "claude", excludedProviders: [] }),
+    null,
+  );
 });
 
 test("resolveThreshold respects precedence: off label > threshold label > longest model > provider", () => {

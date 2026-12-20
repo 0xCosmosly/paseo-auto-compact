@@ -1,6 +1,13 @@
 import type { AutoCompactSettings } from "./settings";
+import {
+  AUTO_COMPACT_DISABLED_METADATA_KEY,
+  AUTO_COMPACT_THRESHOLD_METADATA_KEY,
+  getThreadThresholdOverride,
+  isAutoCompactDisabledByThread,
+  type AgentMetadata,
+} from "./thread-toggle";
 
-export type ThresholdSource = "off" | "label" | "model" | "provider" | "window" | "default";
+export type ThresholdSource = "off" | "thread" | "label" | "model" | "provider" | "window" | "default";
 
 export interface ResolvedThreshold {
   threshold: number | null;
@@ -88,12 +95,15 @@ export function parseLimitMap(
 
 /**
  * Resolve the effective compaction threshold for an agent:
- *   1. `autocompact=off` label -> disabled (`null`)
- *   2. `autocompact.threshold` label -> explicit agent override
- *   3. `modelLimits` (longest case-insensitive substring match on model id)
- *   4. `providerLimits` (exact match on provider id)
- *   5. `contextWindowMaxTokens` -> `min(round(max * windowPercent / 100), maxThresholdCap)`
- *   6. `defaultThreshold`
+ *   1. excluded provider -> disabled (`null`)
+ *   2. composer toggle metadata (`paseo-auto-compact.disabled`) -> disabled (`null`)
+ *   3. `autocompact=off` label -> disabled (`null`)
+ *   4. per-chat metadata threshold (`paseo-auto-compact.threshold`) -> explicit agent override
+ *   5. `autocompact.threshold` label -> explicit agent override
+ *   6. `modelLimits` (longest case-insensitive substring match on model id)
+ *   7. `providerLimits` (exact match on provider id)
+ *   8. `contextWindowMaxTokens` -> `min(round(max * windowPercent / 100), maxThresholdCap)`
+ *   9. `defaultThreshold`
  */
 export function resolveThreshold(
   cfg: AutoCompactSettings,
@@ -102,13 +112,30 @@ export function resolveThreshold(
     model?: string | null;
     contextWindowMaxTokens?: number | null;
     labels?: Readonly<Record<string, string>>;
+    metadata?: AgentMetadata;
   },
 ): ResolvedThreshold {
   if (cfg.excludedProviders.includes(input.provider)) {
     return { threshold: null, source: "off", matchedRule: `excluded:${input.provider}` };
   }
+  if (isAutoCompactDisabledByThread(input.metadata)) {
+    return {
+      threshold: null,
+      source: "off",
+      matchedRule: `metadata:${AUTO_COMPACT_DISABLED_METADATA_KEY}`,
+    };
+  }
   if (input.labels?.["autocompact"] === "off") {
     return { threshold: null, source: "off", matchedRule: "label:autocompact=off" };
+  }
+
+  const threadThreshold = getThreadThresholdOverride(input.metadata);
+  if (threadThreshold !== null) {
+    return {
+      threshold: threadThreshold,
+      source: "thread",
+      matchedRule: `metadata:${AUTO_COMPACT_THRESHOLD_METADATA_KEY}`,
+    };
   }
 
   const labelThreshold = parseTokenInput(input.labels?.["autocompact.threshold"]);

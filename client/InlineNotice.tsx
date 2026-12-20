@@ -1,0 +1,70 @@
+import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Text, View } from "react-native";
+import type { NoticeData } from "../shared/rpc";
+import { formatTokensShort } from "../shared/threshold";
+
+type Theme = PluginTimelineItemProps["theme"];
+type Layout = PluginTimelineItemProps["layout"];
+
+export function InlineNotice({
+  tokens,
+  threshold,
+  source,
+  theme,
+  layout,
+  top,
+}: {
+  tokens: number;
+  threshold: number;
+  source: NoticeData["source"];
+  theme: Theme;
+  layout: Layout;
+  top: number;
+}) {
+  const limit = `${formatTokensShort(threshold)} ${source} limit`;
+  const label = layout.compact
+    ? `Compacted at ${formatTokensShort(tokens)} tokens (${limit})`
+    : `Context compacted at ${formatTokensShort(tokens)} tokens (${limit})`;
+  const fontScale = Math.max(theme.fontSize?.base ?? 14, 12) / 14;
+  const inset = Math.round(8 * fontScale);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        top: Math.round(top * fontScale),
+        left: inset,
+        right: inset,
+        minHeight: 24,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "flex-start",
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          minWidth: 0,
+          maxWidth: "100%",
+        }}
+      >
+        <Icon name="Scissors" size={12} color={theme.colors.foregroundMuted} />
+        <Text
+          numberOfLines={layout.compact ? 2 : 1}
+          ellipsizeMode="tail"
+          style={{
+            flexShrink: 1,
+            color: theme.colors.foregroundMuted,
+            fontSize: Math.max(theme.fontSize?.sm ?? 12, 11),
+          }}
+        >
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+}

@@ -5,7 +5,6 @@ import {
   compactAutoWindowsWatch,
   compactClientSettingsWatch,
   compactStatusRpc,
-  NOTICE_KIND,
   type NoticeData,
 } from "../shared/rpc";
 import { autoCompactWindowEffectiveEnd } from "../shared/compaction-windows";
@@ -52,6 +51,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       byAgent[agentId] = st.autoCompactWindows.map((window) => ({
         startedAt: window.startedAt,
         endedAt: window.endedAt ?? null,
+        ...(window.notice ? { notice: window.notice } : {}),
       }));
     }
     return { byAgent };
@@ -246,6 +246,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         model,
         contextWindowMaxTokens: maxTokens,
         labels: snap.labels,
+        metadata: snap.metadata,
       });
 
       const st: AgentCompactState = states.get(id) ?? {};
@@ -337,11 +338,16 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       st.awaitingShrinkFrom = used;
       delete st.nextMinTokens;
       st.loggedUnsupported = false;
-      let noticeWindowStart: number | null = null;
       if (cfg.showTimelineNotice) {
-        noticeWindowStart = compactedAt;
+        const notice: NoticeData = {
+          tokens: used,
+          threshold: resolved.threshold,
+          source: resolved.source,
+          provider: snap.provider,
+          model,
+        };
         const windows = st.autoCompactWindows ?? [];
-        windows.push({ startedAt: compactedAt, endedAt: null });
+        windows.push({ startedAt: compactedAt, endedAt: null, notice });
         st.autoCompactWindows = windows.slice(-MAX_STORED_AUTO_WINDOWS);
       }
       states.set(id, st);
@@ -362,36 +368,6 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         usedTokens: used,
         threshold: resolved.threshold,
       });
-
-      if (cfg.showTimelineNotice && noticeWindowStart !== null) {
-        const data: NoticeData = {
-          tokens: used,
-          threshold: resolved.threshold,
-          source: resolved.source,
-          provider: snap.provider,
-          model,
-        };
-        try {
-          await ref.timeline.append({
-            type: "plugin",
-            id: `auto-compact-${event.turnId ?? Date.now()}`,
-            kind: NOTICE_KIND,
-            version: 1,
-            data,
-          });
-        } catch (err) {
-          console.error("[auto-compact] failed to append timeline notice:", err);
-          const current = states.get(id);
-          if (current?.autoCompactWindows) {
-            current.autoCompactWindows = current.autoCompactWindows.filter(
-              (window) => window.startedAt !== noticeWindowStart,
-            );
-            if (current.autoCompactWindows.length === 0) delete current.autoCompactWindows;
-            saveAgentStates(states);
-            notifyAutoWindows();
-          }
-        }
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[auto-compact] error on ${id.slice(0, 8)}:`, msg);
@@ -521,15 +497,28 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     };
   });
 
-  server.handle(compactStatusRpc, async ({ probeCommands, refresh }, { paseo }) => {
+  server.handle(compactStatusRpc, async ({ agentId, probeCommands, refresh }, { paseo }) => {
     const cfg = await readConfig();
-    const list = await paseo.agents.list({ scope: "active", includeBackground: false });
-    const candidates = list.entries
-      .filter((e) => !e.agent.archivedAt && !e.agent.background)
-      .slice(0, 15);
+    let candidates: Array<any>;
+
+    if (agentId !== undefined) {
+      // The popover asks for one chat: refresh its snapshot so usage is current even before
+      // the directory summary catches up.
+      const ref = paseo.agents.ref(agentId);
+      await ref.refresh();
+      const snap = ref.current();
+      candidates =
+        snap && !snap.archivedAt && !snap.background ? [snap] : [];
+    } else {
+      const list = await paseo.agents.list({ scope: "active", includeBackground: false });
+      candidates = list.entries
+        .filter((e) => !e.agent.archivedAt && !e.agent.background)
+        .slice(0, 15)
+        .map((e) => e.agent);
+    }
 
     const diagnostics = await Promise.all(
-      candidates.map(async ({ agent: snap }) => {
+      candidates.map(async (snap) => {
         const ref = paseo.agents.ref(snap);
         const model = snap.runtimeInfo?.model ?? snap.model ?? null;
         const maxTokens = await getContextWindowMaxTokens(
@@ -543,6 +532,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
           model,
           contextWindowMaxTokens: maxTokens,
           labels: snap.labels,
+          metadata: snap.metadata,
         });
 
         const forced = cfg.forceCompactProviders.includes(snap.provider);
@@ -567,6 +557,13 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
           }
         }
 
+        const st = states.get(snap.id);
+        const lastCompactedAt = st?.lastCompactedAt ?? null;
+        const cooldownUntil =
+          lastCompactedAt !== null && cfg.cooldownMinutes > 0
+            ? lastCompactedAt + cfg.cooldownMinutes * 60_000
+            : null;
+
         return {
           id: snap.id,
           title: snap.title ?? null,
@@ -581,7 +578,9 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
           supportsCompact,
           compactMode,
           commandError,
-          lastCompactedAt: states.get(snap.id)?.lastCompactedAt ?? null,
+          lastCompactedAt,
+          awaitingShrinkFrom: st?.awaitingShrinkFrom ?? null,
+          cooldownUntil,
         };
       }),
     );

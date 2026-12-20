@@ -8,10 +8,15 @@ import { registerAutoCompact } from "../server/compactor";
 import { EventLog, getStatePath, loadAgentStates, saveAgentStates } from "../server/state";
 import { isAutoCompactMessage } from "../shared/compact-message";
 import {
+  AUTO_COMPACT_DISABLED_METADATA_KEY,
+  AUTO_COMPACT_THRESHOLD_METADATA_KEY,
+} from "../shared/thread-toggle";
+import {
   compactionMarkerDataFromItem,
   compactionMarkerLabel,
 } from "../shared/compaction-marker";
 import {
+  findAutoCompactWindow,
   historicalNoticeAutoCompactWindow,
   isWithinAutoCompactWindow,
 } from "../shared/compaction-windows";
@@ -38,6 +43,7 @@ interface MockAgentState {
   waitingOn?: number;
   backgroundWorkCount?: number;
   labels?: Record<string, string>;
+  metadata?: Record<string, unknown>;
   commands?: Array<{ name: string; kind?: string }>;
   commandsError?: string;
   commandsReject?: boolean;
@@ -80,6 +86,7 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     waitingOn: a.waitingOn ?? 0,
     backgroundWork: { count: a.backgroundWorkCount ?? 0, runningCount: a.backgroundWorkCount ?? 0 },
     labels: a.labels ?? {},
+    metadata: a.metadata ?? {},
     runtimeInfo: a.model ? { model: a.model } : undefined,
     lastUsage: {
       contextWindowUsedTokens: a.usedTokens,
@@ -183,9 +190,9 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     }
   };
 
-  const callStatus = async (probeCommands = true, refresh = false) => {
+  const callStatus = async (probeCommands = true, refresh = false, agentId?: string) => {
     assert.ok(rpcHandler);
-    return rpcHandler({ probeCommands, refresh }, { paseo });
+    return rpcHandler({ agentId, probeCommands, refresh }, { paseo });
   };
 
   const callSubscription = async (name: string, input: any, ctx: any) => {
@@ -254,11 +261,16 @@ test("saveAgentStates and loadAgentStates isolate via lazy getStatePath", () => 
   process.env.HOME = tempHome;
   try {
     assert.equal(getStatePath().startsWith(tempHome), true);
-    const map = new Map([["a1", { lastCompactedAt: 123, awaitingShrinkFrom: 250_000 }]]);
+    const map = new Map([
+      ["a1", { lastCompactedAt: 123, awaitingShrinkFrom: 250_000 }],
+      ["legacy", { lastCompactedAt: 456, lastCompactedTokens: 260_000, nextMinTokens: 290_000 }],
+    ]);
     saveAgentStates(map);
     const loaded = loadAgentStates();
     assert.equal(loaded.get("a1")?.lastCompactedAt, 123);
     assert.equal(loaded.get("a1")?.awaitingShrinkFrom, 250_000);
+    assert.equal(loaded.get("legacy")?.awaitingShrinkFrom, 260_000);
+    assert.equal(loaded.get("legacy")?.nextMinTokens, undefined);
   } finally {
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
@@ -266,9 +278,16 @@ test("saveAgentStates and loadAgentStates isolate via lazy getStatePath", () => 
   }
 });
 
-test("compacts any provider advertising /compact and appends unique timeline notice", async () => {
+test("compacts any provider advertising /compact and records notice window data without storing a plugin row", async () => {
   const h = createHarness({ compactInstructions: "keep file paths" });
   try {
+    const events: Array<{ byAgent: Record<string, any[]> }> = [];
+    const cleanup = await h.callSubscription(compactAutoWindowsWatch.name, {}, {
+      push: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    });
+
     h.agents.set("a1", {
       id: "a1",
       provider: "claude",
@@ -280,17 +299,109 @@ test("compacts any provider advertising /compact and appends unique timeline not
     });
 
     await h.fireTurnAfter("a1", "completed", "turn-99");
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     assert.equal(h.sent.length, 1);
     assert.equal(h.sent[0].text, "/compact keep file paths");
     assert.match((h.sent[0].options as { messageId?: string }).messageId ?? "", /^auto-compact:/);
-    assert.equal(h.appended.length, 1);
-    assert.equal(h.appended[0].item.id, "auto-compact-turn-99");
+    assert.equal(h.appended.length, 0);
+    const window = events.at(-1)?.byAgent.a1?.[0];
+    assert.equal(window?.endedAt, null);
+    assert.deepEqual(window?.notice, {
+      tokens: 260_000,
+      threshold: 250_000,
+      source: "window",
+      provider: "claude",
+      model: "claude-opus-5-5",
+    });
 
     const status = await h.callStatus(true);
     assert.equal(status.agents[0].supportsCompact, true);
     assert.equal(status.agents[0].threshold, 250_000);
     assert.equal(status.recentEvents[0].action, "compacted");
+    if (typeof cleanup === "function") cleanup();
+  } finally {
+    h.dispose();
+  }
+});
+
+test("per-thread toggle metadata disables auto-compact for only that chat", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("off", {
+      id: "off",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      title: "Life thread",
+      usedTokens: 260_000,
+      maxTokens: 1_000_000,
+      metadata: { [AUTO_COMPACT_DISABLED_METADATA_KEY]: true },
+      commands: [{ name: "/compact", kind: "command" }],
+    });
+    h.agents.set("on", {
+      id: "on",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      title: "Project thread",
+      usedTokens: 260_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "/compact", kind: "command" }],
+    });
+
+    await h.fireTurnAfter("off");
+    await h.fireTurnAfter("on");
+    assert.deepEqual(h.sent.map((item) => item.id), ["on"]);
+
+    const status = await h.callStatus(true);
+    const offStatus = status.agents.find((agent: any) => agent.id === "off");
+    assert.equal(offStatus.threshold, null);
+    assert.equal(offStatus.thresholdSource, "off");
+
+    // Turning the chat back on (null removes the metadata key) resumes compaction.
+    h.agents.get("off")!.metadata = {};
+    await h.fireTurnAfter("off", "completed", "t-2");
+    assert.deepEqual(h.sent.map((item) => item.id), ["on", "off"]);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("per-chat threshold metadata overrides the global limit for only that chat", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("low", {
+      id: "low",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      title: "Low-limit chat",
+      usedTokens: 190_000,
+      maxTokens: 1_000_000,
+      metadata: { [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: 180_000 },
+      commands: [{ name: "/compact", kind: "command" }],
+    });
+    h.agents.set("normal", {
+      id: "normal",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      title: "Normal chat",
+      usedTokens: 190_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "/compact", kind: "command" }],
+    });
+
+    await h.fireTurnAfter("low");
+    await h.fireTurnAfter("normal");
+    assert.deepEqual(h.sent.map((item) => item.id), ["low"]);
+
+    const status = await h.callStatus(true, false, "low");
+    assert.equal(status.agents.length, 1);
+    const diagnostic = status.agents[0];
+    assert.equal(diagnostic.threshold, 180_000);
+    assert.equal(diagnostic.thresholdSource, "thread");
+    assert.equal(diagnostic.matchedRule, `metadata:${AUTO_COMPACT_THRESHOLD_METADATA_KEY}`);
+    assert.equal(typeof diagnostic.lastCompactedAt, "number");
+    assert.equal(diagnostic.awaitingShrinkFrom, 190_000);
+    assert.equal(diagnostic.cooldownUntil, diagnostic.lastCompactedAt + 15 * 60_000);
   } finally {
     h.dispose();
   }
@@ -521,6 +632,16 @@ test("matches compaction timestamps only inside auto-compact windows", () => {
   assert.equal(isWithinAutoCompactWindow(131_500, windows), false);
   assert.equal(isWithinAutoCompactWindow(120_000, []), false);
 
+  const notice = {
+    tokens: 289_000,
+    threshold: 250_000,
+    source: "window" as const,
+    provider: "opencode",
+    model: "deepseek-v4",
+  };
+  assert.deepEqual(findAutoCompactWindow(120_000, [{ ...windows[0], notice }])?.notice, notice);
+  assert.equal(findAutoCompactWindow(200_000, [{ ...windows[0], notice }]), undefined);
+
   const open = [{ startedAt: 1_000, endedAt: null }];
   assert.equal(isWithinAutoCompactWindow(1_000 + 15 * 60_000, open), true);
   assert.equal(isWithinAutoCompactWindow(1_000 + 15 * 60_000 + 1, open), false);
@@ -538,7 +659,9 @@ test("matches compaction timestamps only inside auto-compact windows", () => {
 test("publishes auto-compact windows and closes them on the /compact turn", async () => {
   const h = createHarness();
   try {
-    const events: Array<{ byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null }>> }> = [];
+    const events: Array<{
+    byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null; notice?: any }>>;
+  }> = [];
     const cleanup = await h.callSubscription(compactAutoWindowsWatch.name, {}, {
       push: async (event: (typeof events)[number]) => {
         events.push(event);
@@ -562,6 +685,9 @@ test("publishes auto-compact windows and closes them on the /compact turn", asyn
     assert.equal(windows?.length, 1);
     assert.equal(typeof windows?.[0].startedAt, "number");
     assert.equal(windows?.[0].endedAt, null);
+    assert.equal(windows?.[0].notice.tokens, 289_000);
+    assert.equal(windows?.[0].notice.threshold, 250_000);
+    assert.equal(windows?.[0].notice.source, "window");
 
     const agent = h.agents.get("a1")!;
     agent.usedTokens = 140_000;
@@ -581,7 +707,9 @@ test("publishes auto-compact windows and closes them on the /compact turn", asyn
 test("closes an open auto-compact window even when auto-compact is disabled before the /compact turn", async () => {
   const h = createHarness();
   try {
-    const events: Array<{ byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null }>> }> = [];
+    const events: Array<{
+    byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null; notice?: any }>>;
+  }> = [];
     const cleanup = await h.callSubscription(compactAutoWindowsWatch.name, {}, {
       push: async (event: (typeof events)[number]) => {
         events.push(event);

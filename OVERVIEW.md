@@ -4,16 +4,21 @@ Automatically runs `/compact` on long Paseo conversations so context stays below
 
 ## How it works
 
-After an interactive agent finishes a turn and goes idle, the plugin checks the conversation token usage against the resolved threshold. When usage is above the threshold and the session advertises a `/compact` command, the plugin sends `/compact` quietly, without adding extra prompts or resume messages to the conversation. When the timeline notice is on, auto-compaction replaces Paseo's native compaction marker with one combined divider showing the token count and limit. Manual compaction markers stay unchanged.
+After an interactive agent finishes a turn and goes idle, the plugin checks the conversation token usage against the resolved threshold. When usage is above the threshold and the session advertises a `/compact` command, the plugin sends `/compact` quietly, without adding extra prompts or resume messages to the conversation. When the timeline notice is on, auto-compaction replaces Paseo's native compaction marker with one combined notice line placed below the finished turn's native "Worked for ..." footer, left-aligned to the chat content, showing the token count and limit. Manual compaction markers stay unchanged. Removing the plugin unregisters the timeline transform and renderer so Paseo's native compaction marker and turn footer render normally again.
 
 Thresholds resolve in this order:
 
-1. Agent label `autocompact=off` or an excluded provider (disabled)
-2. Agent label `autocompact.threshold=<tokens>`
-3. Longest model rule match in `modelLimits`
-4. Exact provider rule match in `providerLimits`
-5. `windowPercent` of the reported context window, capped by `maxThresholdCap`
-6. `defaultThreshold` when the window size is unknown
+1. Excluded provider, composer pill off toggle (`paseo-auto-compact.disabled` agent metadata), or agent label `autocompact=off` (disabled)
+2. Per-chat threshold override (`paseo-auto-compact.threshold` agent metadata)
+3. Agent label `autocompact.threshold=<tokens>`
+4. Longest model rule match in `modelLimits`
+5. Exact provider rule match in `providerLimits`
+6. `windowPercent` of the reported context window, capped by `maxThresholdCap`
+7. `defaultThreshold` when the window size is unknown
+
+Every chat tab shows an **Auto-compact** pill with an iOS-style switch above the composer. Clicking the switch turns auto-compact on or off for that chat only by setting the plugin's agent metadata key; the switch stays disabled when global settings, an excluded provider, or an `autocompact=off` label already turn auto-compact off.
+
+Clicking anywhere else on the pill, right-clicking it on desktop, or long-pressing it on iOS/Android opens quick settings for that chat, centered above the pill on wide layouts (a bottom sheet on compact layouts). The popover sets or clears a per-chat token threshold override (accepting token counts such as `180k`, `1.5m`, or `250000` from `10k–10M`; blank uses global rules), resets the chat's plugin overrides, and opens the full settings screen. **Clear** clears only the chat threshold override; **Reset chat** clears both the threshold override and the per-chat off state set by the pill switch. The popover also shows plugin-specific status that does not repeat Paseo's native context meter: the effective trigger threshold and rule source, distance to the trigger or any active cooldown/retry guard, `/compact` capability, and when auto-compaction last ran for that chat.
 
 ## Setup
 
@@ -35,7 +40,9 @@ Requires Paseo 0.21.5 or later with plugins enabled. No accounts, tokens, or ext
 
 ## Data and limits
 
-The plugin reads agent token usage, model, provider, labels, and provider model metadata through Paseo's plugin API. It makes no network requests of its own and sends nothing beyond the `/compact` command to the active agent session.
+The plugin reads agent token usage, model, provider, labels, metadata, and provider model metadata through Paseo's plugin API. It makes no network requests of its own and sends nothing beyond the `/compact` command to the active agent session.
+
+Per-chat quick settings store the switch (`paseo-auto-compact.disabled`) and threshold override (`paseo-auto-compact.threshold`) in that agent's plugin-owned metadata.
 
 Per-agent compaction timestamps, retry thresholds, unsupported-command flags, and recent auto-compaction timeline windows are stored locally in `~/.paseo/plugin-data/paseo-auto-compact/state.json`.
 
