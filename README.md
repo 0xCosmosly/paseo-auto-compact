@@ -2,7 +2,9 @@
 
 Paseo plugin that automatically runs `/compact` on long chats before context fills up, across any AI provider.
 
-![Auto compaction notice below the turn footer in a Paseo chat](assets/notice.png)
+![Auto compaction notice below the turn footer and Auto-compact composer pill in Paseo](assets/notice.png)
+
+![Per-chat Auto-compact quick settings popover above the composer pill](assets/quick-settings.png)
 
 ![Auto Compact plugin settings in Paseo](assets/settings.png)
 
