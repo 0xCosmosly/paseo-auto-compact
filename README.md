@@ -18,7 +18,7 @@ Paseo plugin that automatically runs `/compact` on long chats before context fil
 
 ## Key differences from other Paseo compaction plugins
 
-Built on the quiet pattern of **`getpaseo/agy-auto-compact`**, with threshold and safety ideas adapted from **`quuantum-studios/auto-compact`**:
+Built on the quiet pattern of **[getpaseo/agy-auto-compact](https://github.com/getpaseo/agy-auto-compact)**, with threshold and safety ideas adapted from **[Quuantum-Studios/paseo-plugin-auto-compact](https://github.com/Quuantum-Studios/paseo-plugin-auto-compact)**:
 
 - **Any provider, not Antigravity-only:** Unlike `agy-auto-compact` (hardcoded to Antigravity), this plugin detects `/compact` on Claude, Antigravity, OpenCode, or any provider exposing the command, plus force/exclude lists.
 - **Smart window caps, not one fixed number:** Scales `min(70% of window, 250k)` automatically instead of using a single `250k` constant, and supports `modelLimits`, `providerLimits`, and chat labels.
@@ -31,7 +31,7 @@ People using **Paseo** across multiple AI providers who want automatic context s
 
 ## Install
 
-From the Paseo plugin gallery:
+From the [Paseo plugin gallery](https://paseo.sh/plugins/0xcosmosly/auto-compact):
 
 ```bash
 paseo plugin add 0xcosmosly/auto-compact
