@@ -1,5 +1,9 @@
 # 🗜️ Auto Compact
 
+> **Optional idle cache TTL, holds, subagent archive, and diagnostics.** Threshold compaction works
+> out of the box; idle TTL and archive are opt-in, and any plugin can publish holds to pause
+> compaction for a session.
+
 Paseo plugin that automatically runs `/compact` on long chats before context fills up, across any AI provider.
 
 ![Auto compaction notice below the turn footer and Auto-compact composer pill in Paseo](assets/notice.png)
@@ -52,9 +56,41 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 3. Click **Refresh** under **Live Agent Compatibility** to see which active chats advertise `/compact` and what limit each uses.
 4. Click the switch on the **Auto-compact** pill above the composer to toggle auto-compact for the current chat. Click elsewhere on the pill, right-click it (desktop), or long-press it (iOS/Android) to open quick settings for that chat: threshold override (enter a token count like `180k`, `1.5m`, or `250000`, or leave blank to use global rules), Clear (threshold only), Reset chat (threshold and pill off state), status, and a link to full settings. You can also add `autocompact=off` / `autocompact.threshold=180k` labels.
 
+## Idle cache TTL, holds, archive and diagnostics
+
+- **Idle cache TTL (opt-in)**: per provider/model TTL rules (empty by default; no provider ids are
+  built in), with margin/min/max idle, minimum context, warm-cache requirement and idle cooldown.
+  The idle engine skips scheduled/heartbeat agents, active background work, recently compacted
+  sessions, and sessions paused by a hold.
+- **Generic holds**: any plugin can publish `paseo-auto-compact.hold` metadata (map
+  `owner -> {reason, scope, since}`) or register a hold provider; the core only knows
+  owner/reason/scope. Labels `autocompact=off` and legacy `idle-compact=off` disable both
+  triggers/archive.
+- **Quota command adapter (opt-in)**: set `quotaCommand` to a command that prints JSON with
+  `routing.hold` (provider ids) and optional `routing.statuses`; `exhausted` blocks compaction,
+  `over_pace` is advisory by default, and an unavailable command is fail-open unless `quotaFailClosed`
+  is enabled.
+- **Subagent archive (opt-in)**: archives finished managed Paseo subagents (never roots) after the
+  configured idle threshold; provider-native subagents are never touched.
+- **Dry run**: observe threshold/idle/archive decisions without sending `/compact` or archiving.
+- **Conservative defaults**: `ttlMinutes: {}`, `archiveSubagents: false` and `quotaCommand: ""`.
+- **Observable status**: the popover's `Last compact` merges threshold and idle confirmations;
+  idle audit cards show `before → after` only when context shrank, otherwise
+  `(N · applies on next turn)` (some providers report the compaction call's usage until the next
+  turn). Idle confirmation is deduplicated, and an already-eligible window at plugin startup waits
+  `seedGraceMs` (60 s) before retrying.
+- **Diagnostics & views**: the popover shows idle timing, holds, quota and last compaction and
+  opens a full Diagnostics dashboard (sidebar item, chat footer, agent panel, conditional workspace
+  badge, Command Center/actions). `compact.status` carries per-agent holds/idle/lastCompaction and
+  the unified persisted activity log; idle RPCs and a quota test RPC are registered.
+- **Settings UX**: row editors for limits/TTL with inline validation and TTL preview, a “Test quota
+  command” action, `quotaFailClosed` / `quotaBlockOverPace` switches (both off by default: fail-open
+  with observable status, `over_pace` advisory), single dirty-state Save, EN/pt-BR UI strings, and
+  an Interface section to toggle the pill, chat footer, sidebar item and workspace badge.
+
 ## Requirements
 
-- **Paseo** `>=0.21.5` with plugins enabled
+- **Paseo** `>=0.23.2` with plugins enabled
 - At least one provider session that supports `/compact` (or listed under **Force /compact providers**)
 
 ## FAQ

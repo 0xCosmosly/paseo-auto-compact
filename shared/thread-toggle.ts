@@ -43,8 +43,8 @@ export function autoCompactLockedReason(input: AutoCompactLockInput): string | n
   if (input.excludedProviders.includes(input.provider)) {
     return `Auto-compact is off because provider "${input.provider}" is excluded in Auto Compact settings.`;
   }
-  if (input.labels?.["autocompact"] === "off") {
-    return "Auto-compact is off for this chat via the autocompact=off label.";
+  if (input.labels?.["autocompact"] === "off" || input.labels?.["idle-compact"] === "off") {
+    return "Auto-compact is off for this chat via the autocompact=off label (legacy alias: idle-compact=off).";
   }
   return null;
 }

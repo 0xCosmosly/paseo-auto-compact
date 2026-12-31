@@ -1,20 +1,37 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { autoCompactMessageId } from "../shared/compact-message";
 import {
   compactAutoWindowsWatch,
   compactClientSettingsWatch,
   compactStatusRpc,
+  testQuotaRpc,
+  type LastCompactionData,
   type NoticeData,
+  type QuotaSnapshotData,
 } from "../shared/rpc";
+import { idleCardRpc, idleStateRpc, idleVisibleWatch } from "../shared/idle-contracts";
 import { autoCompactWindowEffectiveEnd } from "../shared/compaction-windows";
 import {
   autoCompactSettings,
+  autoCompactSettingsSchema,
   DEFAULT_AUTO_COMPACT_SETTINGS,
   type AutoCompactSettings,
 } from "../shared/settings";
 import { formatTokensShort, resolveThreshold } from "../shared/threshold";
-import { EventLog, loadAgentStates, saveAgentStates, type AgentCompactState } from "./state";
+import { checkQuota, createQuotaCommandHoldProvider } from "./adapters/quota-command";
+import { paseoHome } from "./external";
+import { blockingHold, createHoldRegistry } from "./holds";
+import { createIdleCompactEngine, type PaseoLike } from "./idle-engine";
+import { readAgentState } from "./idle-state";
+import {
+  EventLog,
+  getActivityPath,
+  loadAgentStates,
+  saveAgentStates,
+  type AgentCompactState,
+} from "./state";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type AgentHandle = ReturnType<PaseoApi["agents"]["ref"]>;
@@ -37,12 +54,54 @@ const MAX_STORED_AUTO_WINDOWS = 25;
 export function registerAutoCompact(server: PluginServerContext): () => void {
   const settingsHandle = server.registerSettings(autoCompactSettings);
   const states = loadAgentStates();
-  const events = new EventLog();
+  const events = new EventLog(getActivityPath());
+  let quotaSnapshot: QuotaSnapshotData | null = null;
   const inFlight = new Set<string>();
   const abortedWhileInFlight = new Set<string>();
   const commandCache = new Map<string, CommandProbeCacheEntry>();
   const modelWindowCache = new Map<string, ModelWindowCacheEntry>();
   const autoWindowWatchers = new Set<() => void>();
+  const pluginDataDir =
+    typeof (server as unknown as { dataDir?: unknown }).dataDir === "string" &&
+    (server as unknown as { dataDir: string }).dataDir
+      ? (server as unknown as { dataDir: string }).dataDir
+      : path.join(paseoHome(), "plugin-data", "paseo-auto-compact");
+  const idleDataDir = path.join(pluginDataDir, "idle");
+  const backgroundPaseo = (server as unknown as { paseo?: PaseoApi }).paseo;
+  let latestPaseo: PaseoApi | undefined;
+
+  const readConfig = async (): Promise<AutoCompactSettings> => {
+    try {
+      const res = await settingsHandle.read();
+      if (res.status === "ready") return autoCompactSettingsSchema.parse(res.values);
+      console.error("[auto-compact] settings invalid:", res.status);
+    } catch (err) {
+      console.error("[auto-compact] failed to read settings:", err);
+    }
+    return DEFAULT_AUTO_COMPACT_SETTINGS;
+  };
+
+  const quotaProvider = createQuotaCommandHoldProvider({
+    getCommand: async () => (await readConfig()).quotaCommand,
+    getPolicy: async () => {
+      const cfg = await readConfig();
+      return { failClosed: cfg.quotaFailClosed === true, blockOverPace: cfg.quotaBlockOverPace === true };
+    },
+    onUnavailable: (command, snapshot) => {
+      quotaSnapshot = snapshot;
+      console.error(
+        `[auto-compact] quota unavailable command=${JSON.stringify(command)} (${snapshot.error ?? "unknown error"})`,
+      );
+    },
+    onStatus: (snapshot) => {
+      quotaSnapshot = snapshot;
+    },
+  });
+
+  const holdRegistry = createHoldRegistry([quotaProvider], {
+    onError: (providerId, error) =>
+      console.error(`[auto-compact] hold provider ${providerId} failed:`, error),
+  });
 
   const buildAutoWindowsEvent = () => {
     const byAgent: Record<string, Array<{ startedAt: number; endedAt: number | null }>> = {};
@@ -79,16 +138,23 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     return changed;
   };
 
-  const readConfig = async (): Promise<AutoCompactSettings> => {
-    try {
-      const res = await settingsHandle.read();
-      if (res.status === "ready") return res.values;
-      console.error("[auto-compact] settings invalid:", res.status);
-    } catch (err) {
-      console.error("[auto-compact] failed to read settings:", err);
-    }
-    return DEFAULT_AUTO_COMPACT_SETTINGS;
+  const idleEngine = createIdleCompactEngine({
+    dataDir: idleDataDir,
+    getSettings: readConfig,
+    getPaseo: () => latestPaseo as unknown as PaseoLike | undefined,
+    recentCompactionAt: (agentId) => states.get(agentId)?.lastCompactedAt ?? null,
+    getHolds: (facts) => holdRegistry.evaluate(facts),
+    recordActivity: (entry) => events.push(entry),
+  });
+
+  const trackPaseo = (paseo: PaseoApi): void => {
+    // Background idle timers run on the plugin service-account client when present; hook and RPC
+    // clients stay caller-scoped for their own threshold probes.
+    latestPaseo = backgroundPaseo ?? paseo;
+    idleEngine.capturePaseo(latestPaseo);
+    idleEngine.start();
   };
+  if (backgroundPaseo) trackPaseo(backgroundPaseo);
 
   const getContextWindowMaxTokens = async (
     paseo: PaseoApi,
@@ -188,8 +254,25 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     }
   };
 
-  server.addHook("agent.turn.after", async (event, { paseo }) => {
+  server.addHook("agent.turn.before", async (event, context) => {
+    trackPaseo(context.paseo);
+    idleEngine.onTurnBefore(event.agent.id);
+  });
+
+  server.addHook("agent.close.after", async (event, context) => {
+    trackPaseo(context.paseo);
+    idleEngine.onClose(event.agent.id);
+  });
+
+  server.addHook("agent.turn.after", async (event, context) => {
+    const { paseo } = context;
     const id = event.agent.id;
+    trackPaseo(paseo);
+    try {
+      await idleEngine.onTurnAfter(id, paseo);
+    } catch (error) {
+      console.error("[auto-compact] idle evaluation failed", error);
+    }
     if (event.outcome.kind !== "completed") {
       closeOpenAutoCompactWindows(id);
       return;
@@ -233,6 +316,14 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       if (!Number.isFinite(used) || used <= 0) return;
 
       const model = snap.runtimeInfo?.model ?? snap.model ?? null;
+      const holds = await holdRegistry.evaluate({
+        agentId: id,
+        provider: snap.provider,
+        model,
+        metadata: snap.metadata ?? null,
+        labels: snap.labels ?? null,
+      });
+      if (blockingHold(holds, "compact")) return;
       const maxTokens = await getContextWindowMaxTokens(
         paseo,
         snap.provider,
@@ -289,6 +380,32 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       }
 
       if (st.lastCompactedAt && Date.now() - st.lastCompactedAt < cfg.cooldownMinutes * 60_000) {
+        return;
+      }
+
+      const idleState = await readAgentState(idleDataDir, id);
+      const idleRequestedAt = idleState.lastRequestedAt
+        ? Date.parse(idleState.lastRequestedAt)
+        : NaN;
+      if (
+        Number.isFinite(idleRequestedAt) &&
+        Date.now() - idleRequestedAt < cfg.cooldownMinutes * 60_000
+      ) {
+        return;
+      }
+
+      if (cfg.dryRun) {
+        events.push({
+          at: Date.now(),
+          agentId: id,
+          agentTitle: snap.title,
+          provider: snap.provider,
+          model,
+          action: "skipped",
+          reason: `dry-run: would compact at ${formatTokensShort(used)} >= ${formatTokensShort(resolved.threshold)}`,
+          usedTokens: used,
+          threshold: resolved.threshold,
+        });
         return;
       }
 
@@ -388,7 +505,9 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     }
   });
 
-  server.addHook("agent.archive.after", async (event) => {
+  server.addHook("agent.archive.after", async (event, context) => {
+    if (context?.paseo) trackPaseo(context.paseo);
+    idleEngine.onArchive(event.agent.id);
     if (inFlight.has(event.agent.id)) abortedWhileInFlight.add(event.agent.id);
     let changed = false;
     if (states.delete(event.agent.id)) changed = true;
@@ -498,6 +617,7 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
   });
 
   server.handle(compactStatusRpc, async ({ agentId, probeCommands, refresh }, { paseo }) => {
+    trackPaseo(paseo);
     const cfg = await readConfig();
     let candidates: Array<any>;
 
@@ -558,14 +678,51 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
         }
 
         const st = states.get(snap.id);
-        const lastCompactedAt = st?.lastCompactedAt ?? null;
+        const idleState = await readAgentState(idleDataDir, snap.id);
+        const idleConfirmedAt = idleState.lastConfirmedCompactAt
+          ? Date.parse(idleState.lastConfirmedCompactAt)
+          : NaN;
+        const thresholdAt = st?.lastCompactedAt ?? null;
+        const idleAt = Number.isFinite(idleConfirmedAt) ? idleConfirmedAt : null;
+        const lastCompactedAt = Math.max(thresholdAt ?? 0, idleAt ?? 0) || null;
         const cooldownUntil =
           lastCompactedAt !== null && cfg.cooldownMinutes > 0
             ? lastCompactedAt + cfg.cooldownMinutes * 60_000
             : null;
+        const holds = await holdRegistry.evaluate({
+          agentId: snap.id,
+          provider: snap.provider,
+          model,
+          metadata: snap.metadata ?? null,
+          labels: snap.labels ?? null,
+        });
+        const idleResult = await idleEngine.describe(snap.id, paseo);
+        let lastCompaction: LastCompactionData | null = null;
+        if (idleAt !== null && (thresholdAt === null || idleAt >= thresholdAt)) {
+          const before = idleState.contextBefore ?? null;
+          const after = idleState.contextAfter ?? null;
+          lastCompaction = {
+            at: idleAt,
+            source: "idle",
+            before,
+            after,
+            appliesOnNextTurn: before !== null && (after === null || after >= before),
+          };
+        } else if (thresholdAt !== null) {
+          const before = st?.lastCompactedTokens ?? null;
+          const after = snap.lastUsage?.contextWindowUsedTokens ?? null;
+          lastCompaction = {
+            at: thresholdAt,
+            source: "threshold",
+            before,
+            after,
+            appliesOnNextTurn: before !== null && (after === null || after >= before),
+          };
+        }
 
         return {
           id: snap.id,
+          workspaceId: typeof snap.workspaceId === "string" ? snap.workspaceId : null,
           title: snap.title ?? null,
           provider: snap.provider,
           model,
@@ -581,6 +738,9 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
           lastCompactedAt,
           awaitingShrinkFrom: st?.awaitingShrinkFrom ?? null,
           cooldownUntil,
+          holds,
+          idle: idleResult.summary,
+          lastCompaction,
         };
       }),
     );
@@ -589,10 +749,90 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       enabled: cfg.enabled,
       agents: diagnostics,
       recentEvents: events.list(),
+      quota: cfg.quotaCommand.trim() ? (quotaSnapshot ?? quotaProvider.status()) : null,
+      holdProviders: [...holdRegistry.providerIds],
     };
   });
 
+  server.handle(idleStateRpc, async ({ agentId }, { paseo }) => {
+    trackPaseo(paseo);
+    return idleEngine.describe(agentId, paseo);
+  });
+
+  server.handle(idleCardRpc, async ({ agentId }, { paseo }) => {
+    trackPaseo(paseo);
+    return idleEngine.appendCard(agentId, paseo);
+  });
+
+  server.handle(idleVisibleWatch, async (_input, context) => {
+    if (context.signal?.aborted) return () => {};
+
+    let stopped = false;
+    let flushing = false;
+    let dirty = false;
+    let lastKey: string | null = null;
+
+    const flush = async () => {
+      if (stopped || context.signal?.aborted) return;
+      if (flushing) {
+        dirty = true;
+        return;
+      }
+      flushing = true;
+      try {
+        do {
+          dirty = false;
+          const settings = await readConfig();
+          const agentIds = await idleEngine.visibleAgentIds(settings);
+          const key = agentIds.join("\u0000");
+          if (key === lastKey) continue;
+          lastKey = key;
+          await context.push({ agentIds });
+        } while (dirty && !stopped && !context.signal?.aborted);
+      } catch {
+        // Subscriber disconnected or plugin stopping.
+      } finally {
+        flushing = false;
+      }
+    };
+
+    const onUpdate = () => {
+      dirty = true;
+      void flush();
+    };
+
+    const unsubscribe = idleEngine.subscribeChanges(onUpdate);
+    await flush();
+    if (context.signal?.aborted) {
+      unsubscribe();
+      return () => {};
+    }
+
+    return () => {
+      stopped = true;
+      unsubscribe();
+    };
+  });
+
+  server.handle(testQuotaRpc, async ({ command }) => {
+    const cfg = await readConfig();
+    const selected = (command ?? cfg.quotaCommand).trim();
+    if (!selected) {
+      return {
+        ok: false,
+        command: "",
+        checkedAt: Date.now(),
+        error: "quota command is empty",
+        exhausted: [],
+        overPace: [],
+        statuses: {},
+      };
+    }
+    return checkQuota(selected);
+  });
+
   return () => {
+    idleEngine.stop();
     inFlight.clear();
     abortedWhileInFlight.clear();
     commandCache.clear();

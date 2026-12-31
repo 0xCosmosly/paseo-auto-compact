@@ -52,7 +52,7 @@ export function formatCompactCapability(
   return { label: "/compact not checked yet", detail: null };
 }
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   if (ms < 60_000) return "under 1m";
   const minutes = Math.ceil(ms / 60_000);
   if (minutes < 60) return `${minutes}m`;

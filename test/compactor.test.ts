@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { installCompactMessageHider } from "../client/compact-message-hider";
 import { registerAutoCompact } from "../server/compactor";
 import { EventLog, getStatePath, loadAgentStates, saveAgentStates } from "../server/state";
+import { AUTO_COMPACT_HOLD_METADATA_KEY } from "../server/holds";
 import { isAutoCompactMessage } from "../shared/compact-message";
 import {
   AUTO_COMPACT_DISABLED_METADATA_KEY,
@@ -24,7 +25,9 @@ import {
   compactAutoWindowsWatch,
   compactClientSettingsWatch,
   compactStatusRpc,
+  testQuotaRpc,
 } from "../shared/rpc";
+import { idleCardRpc, idleStateRpc, idleVisibleWatch } from "../shared/idle-contracts";
 import { DEFAULT_AUTO_COMPACT_SETTINGS, type AutoCompactSettings } from "../shared/settings";
 
 interface MockAgentState {
@@ -51,10 +54,12 @@ interface MockAgentState {
   onRefresh?: () => Promise<void> | void;
 }
 
-function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
+function createHarness(initialSettings?: Partial<AutoCompactSettings>, servicePaseo?: unknown) {
   const tempHome = mkdtempSync(path.join(os.tmpdir(), "pac-home-"));
   const prevHome = process.env.HOME;
+  const prevPaseoHome = process.env.PASEO_HOME;
   process.env.HOME = tempHome;
+  process.env.PASEO_HOME = path.join(tempHome, ".paseo");
 
   const settingsValues: AutoCompactSettings = {
     ...DEFAULT_AUTO_COMPACT_SETTINGS,
@@ -143,6 +148,7 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
   };
 
   const server: any = {
+    paseo: servicePaseo,
     registerSettings: () => ({
       read: async () => {
         if (pendingReadGate) await pendingReadGate;
@@ -201,6 +207,13 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     return handler(input, ctx);
   };
 
+  const callRpc = async (name: string, input: any) => {
+    const handler =
+      name === compactStatusRpc.name ? rpcHandler : subscriptionHandlers.get(name);
+    assert.ok(handler, `missing rpc handler ${name}`);
+    return handler(input, { paseo });
+  };
+
   const notifySettingsChanged = async (revision = "r2") => {
     if (!settingsListener) return;
     await settingsListener({ status: "ready", revision, values: settingsValues });
@@ -210,6 +223,8 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     cleanup();
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    if (prevPaseoHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = prevPaseoHome;
     rmSync(tempHome, { recursive: true, force: true });
   };
 
@@ -229,6 +244,7 @@ function createHarness(initialSettings?: Partial<AutoCompactSettings>) {
     fireArchiveAfter,
     callStatus,
     callSubscription,
+    callRpc,
     notifySettingsChanged,
     dispose,
   };
@@ -255,12 +271,110 @@ test("EventLog keeps newest 25 events", () => {
   assert.equal(items[24].at, 5);
 });
 
+test("EventLog persists unified activity and reloads it", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pac-activity-"));
+  const file = path.join(dir, "activity.json");
+  try {
+    const log = new EventLog(file);
+    log.push({
+      at: 10,
+      agentId: "a1",
+      agentTitle: "Chat",
+      provider: "opencode",
+      model: "deepseek",
+      action: "idle-compacted",
+      source: "idle",
+      reason: "ttl 30m (turn)",
+      usedTokens: 120_000,
+      threshold: 100_000,
+    });
+    const reloaded = new EventLog(file);
+    assert.deepEqual(reloaded.list(), log.list());
+    assert.equal(reloaded.list()[0].source, "idle");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("registers idle RPCs and exposes unified diagnostics", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("a1", {
+      id: "a1",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      title: "Main thread",
+      usedTokens: 260_000,
+      maxTokens: 1_000_000,
+      status: "idle",
+      metadata: {
+        [AUTO_COMPACT_HOLD_METADATA_KEY]: {
+          "other-plugin": { reason: "guard-bound", scope: "all" },
+        },
+      },
+      commands: [{ name: "/compact", kind: "command" }],
+    });
+
+    const described = await h.callRpc(idleStateRpc.name, { agentId: "a1" });
+    assert.equal(described.error, null);
+    assert.equal(described.summary.agentId, "a1");
+
+    const card = await h.callRpc(idleCardRpc.name, { agentId: "a1" });
+    assert.equal(card.appended, true);
+
+    const status = await h.callStatus(true, false);
+    assert.equal(status.agents[0].holds[0].owner, "other-plugin");
+    assert.equal(status.agents[0].holds[0].reason, "guard-bound");
+    assert.equal(status.agents[0].idle.agentId, "a1");
+    assert.equal(status.agents[0].lastCompaction, null);
+    assert.equal(status.agents[0].workspaceId, null);
+    assert.ok(status.holdProviders.includes("quota-command"));
+    assert.equal(status.quota, null);
+
+    const quota = await h.callRpc(testQuotaRpc.name, { command: "/definitely/missing --json" });
+    assert.equal(quota.ok, false);
+    assert.match(quota.error, /not found|ENOENT/);
+
+    const visible = await h.callSubscription(idleVisibleWatch.name, {}, {
+      signal: { aborted: false },
+      push: async () => {},
+    });
+    if (typeof visible === "function") visible();
+  } finally {
+    h.dispose();
+  }
+});
+
+test("starts the idle engine on plugin load with the service-account client", () => {
+  let listed = false;
+  const servicePaseo = {
+    agents: {
+      list: async () => {
+        listed = true;
+        return { entries: [], subscription: { subscribe: () => () => {} } };
+      },
+      ref: (id: string) => ({ id }),
+    },
+    schedules: { list: async () => [] },
+  };
+  const h = createHarness(undefined, servicePaseo);
+  try {
+    assert.equal(listed, true);
+  } finally {
+    h.dispose();
+  }
+});
+
 test("saveAgentStates and loadAgentStates isolate via lazy getStatePath", () => {
   const tempHome = mkdtempSync(path.join(os.tmpdir(), "pac-state-"));
   const prevHome = process.env.HOME;
+  const prevPaseoHome = process.env.PASEO_HOME;
   process.env.HOME = tempHome;
+  delete process.env.PASEO_HOME;
   try {
     assert.equal(getStatePath().startsWith(tempHome), true);
+    process.env.PASEO_HOME = path.join(tempHome, "custom-paseo");
+    assert.equal(getStatePath().startsWith(path.join(tempHome, "custom-paseo")), true);
     const map = new Map([
       ["a1", { lastCompactedAt: 123, awaitingShrinkFrom: 250_000 }],
       ["legacy", { lastCompactedAt: 456, lastCompactedTokens: 260_000, nextMinTokens: 290_000 }],
@@ -274,6 +388,8 @@ test("saveAgentStates and loadAgentStates isolate via lazy getStatePath", () => 
   } finally {
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    if (prevPaseoHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = prevPaseoHome;
     rmSync(tempHome, { recursive: true, force: true });
   }
 });
@@ -402,6 +518,39 @@ test("per-chat threshold metadata overrides the global limit for only that chat"
     assert.equal(typeof diagnostic.lastCompactedAt, "number");
     assert.equal(diagnostic.awaitingShrinkFrom, 190_000);
     assert.equal(diagnostic.cooldownUntil, diagnostic.lastCompactedAt + 15 * 60_000);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("status reports idle compaction confirmations in lastCompactedAt", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("idle1", {
+      id: "idle1",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      title: "Idle compacted chat",
+      usedTokens: 120_000,
+      maxTokens: 1_000_000,
+    });
+    const idleDir = path.join(
+      process.env.PASEO_HOME!,
+      "plugin-data",
+      "paseo-auto-compact",
+      "idle",
+      "agents",
+    );
+    mkdirSync(idleDir, { recursive: true });
+    const confirmedAt = "2026-12-31T16:04:26.047Z";
+    writeFileSync(
+      path.join(idleDir, "idle1.json"),
+      JSON.stringify({ lastConfirmedCompactAt: confirmedAt }),
+      "utf8",
+    );
+    const status = await h.callStatus(false, false, "idle1");
+    assert.equal(status.agents.length, 1);
+    assert.equal(status.agents[0].lastCompactedAt, Date.parse(confirmedAt));
   } finally {
     h.dispose();
   }
@@ -575,6 +724,88 @@ test("skips background, busy, and permission-blocked agents", async () => {
     await h.fireTurnAfter("bg");
     await h.fireTurnAfter("perm");
     await h.fireTurnAfter("wait");
+    assert.equal(h.sent.length, 0);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("skips held agents and dry-run never sends", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("held", {
+      id: "held",
+      provider: "claude",
+      model: "opus",
+      title: "Held",
+      usedTokens: 300_000,
+      maxTokens: 1_000_000,
+      metadata: {
+        [AUTO_COMPACT_HOLD_METADATA_KEY]: {
+          "other-plugin": { reason: "owner-hold", scope: "compact" },
+        },
+      },
+      commands: [{ name: "compact", kind: "command" }],
+    });
+    await h.fireTurnAfter("held");
+    assert.equal(h.sent.length, 0);
+
+    h.settingsValues.dryRun = true;
+    h.agents.set("observe", {
+      id: "observe",
+      provider: "claude",
+      model: "opus",
+      title: "Observe",
+      usedTokens: 300_000,
+      maxTokens: 1_000_000,
+      commands: [{ name: "compact", kind: "command" }],
+    });
+    await h.fireTurnAfter("observe");
+    assert.equal(h.sent.length, 0);
+    const status = await h.callStatus(false);
+    assert.match(status.recentEvents[0].reason, /dry-run/);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("skips threshold compaction when another plugin publishes a metadata hold", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("a1", {
+      id: "a1",
+      provider: "claude",
+      model: "opus",
+      title: "held",
+      usedTokens: 260_000,
+      metadata: {
+        [AUTO_COMPACT_HOLD_METADATA_KEY]: {
+          "other-plugin": { reason: "owner-hold", scope: "compact" },
+        },
+      },
+      commands: [{ name: "/compact", kind: "command" }],
+    });
+    await h.fireTurnAfter("a1", "completed", "turn-1");
+    assert.equal(h.sent.length, 0);
+  } finally {
+    h.dispose();
+  }
+});
+
+test("honors the legacy idle-compact=off label and skips excluded providers", async () => {
+  const h = createHarness();
+  try {
+    h.agents.set("alias", {
+      id: "alias",
+      provider: "claude",
+      model: "opus",
+      title: "Alias off",
+      usedTokens: 300_000,
+      maxTokens: 1_000_000,
+      labels: { "idle-compact": "off" },
+      commands: [{ name: "compact", kind: "command" }],
+    });
+    await h.fireTurnAfter("alias");
     assert.equal(h.sent.length, 0);
   } finally {
     h.dispose();
