@@ -885,12 +885,12 @@ test("compactClientSettingsWatch delivers changes made during startup read", asy
   }
 });
 
-test("installCompactMessageHider hides plugin /compact rows by default", () => {
-  let transformer: any = null;
+test("installCompactMessageHider folds a /compact turn into one user-message row", () => {
+  const transformers: Record<string, any> = {};
 
   const mockClient: any = {
     addTimelineTransformer: (registration: any) => {
-      transformer = registration;
+      transformers[registration.query.itemType] = registration;
       return () => {};
     },
     subscribe: () => {
@@ -902,18 +902,19 @@ test("installCompactMessageHider hides plugin /compact rows by default", () => {
   };
 
   const stop = installCompactMessageHider(mockClient);
-  assert.deepEqual(
-    transformer.transform({
-      item: { type: "user_message", text: "/compact", messageId: "auto-compact:x" },
-    }),
-    { items: [] },
-  );
-  assert.equal(
-    transformer.transform({
-      item: { type: "user_message", text: "/compact", messageId: "user-1" },
-    }),
-    undefined,
-  );
+  const message = (text: string, messageId: string) =>
+    transformers.user_message.transform({ item: { type: "user_message", text, messageId } });
+  const marker = (trigger?: string) =>
+    transformers.compaction.transform({
+      item: { type: "compaction", status: "completed", ...(trigger ? { trigger } : {}) },
+    });
+
+  assert.deepEqual(message("/compact", "auto-compact:x").items[0].data, { auto: true });
+  assert.deepEqual(message("/compact", "user-1").items[0].data, { auto: false });
+  assert.equal(message("/compaction notes", "user-2"), undefined);
+  assert.deepEqual(marker("manual"), { items: [] });
+  assert.deepEqual(marker(), { items: [] }); // OpenCode 2 sends no trigger
+  assert.equal(marker("auto").items.length, 1);
   stop();
 });
 
@@ -943,7 +944,7 @@ test("installCompactMessageHider ignores late events after cleanup", () => {
   };
 
   const stop = installCompactMessageHider(mockClient);
-  assert.equal(activeTransformers, 1);
+  assert.equal(activeTransformers, 2);
   stop();
   assert.equal(released, true);
   assert.equal(activeTransformers, 0);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 — 2026-12-30
+
+### Fixed
+- Auto-compaction no longer leaves a second, empty turn footer (fork, usage, time) under the notice on Paseo 0.22 and later. The notice now takes the `/compact` message's place in the timeline, and a manual `/compact` shows as a "Manual /compact" divider. Compaction markers without a trigger (OpenCode 2) are folded into that row, so OpenCode 2's own mid-reply compaction no longer shows a divider.
+- Logged non-missing `state.json` read errors, cleaned up temporary state files when a write fails, cleared auto-window watchers on unload, and ranked `modelLimits` matches by trimmed key length.
+
+### Changed
+- Updated the **Show /compact message in chat** settings hint to reflect that a typed `/compact` displays as a "Manual /compact" line while the setting is off.
+
 ## 0.2.1 — 2026-12-19
 
 ### Fixed

@@ -287,7 +287,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="Show /compact message in chat"
-            hint="Off by default. Turn on to show the automatic /compact command row in the timeline. Manually typed /compact messages stay visible."
+            hint="Off by default. Turn on to show /compact command rows in the timeline. While off, a typed /compact shows as a Manual /compact line."
             value={values.showCompactMessage}
             disabled={settings.saving}
             onValueChange={(showCompactMessage) => {

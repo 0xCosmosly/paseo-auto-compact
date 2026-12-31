@@ -597,5 +597,6 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
     abortedWhileInFlight.clear();
     commandCache.clear();
     modelWindowCache.clear();
+    autoWindowWatchers.clear();
   };
 }

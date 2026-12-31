@@ -32,12 +32,13 @@ export function CompactionMarkerRow({
 
   const autoWindow = findAutoCompactWindow(timestamp.getTime(), windows);
   if (autoWindow) {
-    if (!autoWindow.notice) return null;
     const showCompactMessage =
       settings.status === "ready" ? settings.values.showCompactMessage : false;
-    // Marker rows sit 56px below the assistant footer (157px when the `/compact` row is
-    // shown). Position the notice 28px below the footer in the gap after the footer row.
-    const top = showCompactMessage ? -129 : -28;
+    // With `/compact` hidden, the row standing in for that message shows the notice.
+    if (!autoWindow.notice || !showCompactMessage) return null;
+    // With the `/compact` row shown, marker rows sit 157px below the assistant footer.
+    // Position the notice 28px below the footer in the gap after the footer row.
+    const top = -129;
     return (
       <InlineNotice
         tokens={autoWindow.notice.tokens}

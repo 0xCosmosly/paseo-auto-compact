@@ -20,7 +20,8 @@ export function InlineNotice({
   source: NoticeData["source"];
   theme: Theme;
   layout: Layout;
-  top: number;
+  /** Omit to lay the notice out as a normal row. */
+  top?: number;
 }) {
   const limit = `${formatTokensShort(threshold)} ${source} limit`;
   const label = layout.compact
@@ -34,10 +35,14 @@ export function InlineNotice({
     <View
       pointerEvents="none"
       style={{
-        position: "absolute",
-        top: Math.round(top * fontScale),
-        left: inset,
-        right: inset,
+        ...(top === undefined
+          ? { paddingVertical: 4, paddingHorizontal: inset }
+          : {
+              position: "absolute" as const,
+              top: Math.round(top * fontScale),
+              left: inset,
+              right: inset,
+            }),
         minHeight: 24,
         flexDirection: "row",
         alignItems: "center",

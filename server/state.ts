@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AutoCompactWindow } from "../shared/compaction-windows";
@@ -54,13 +54,17 @@ export function loadAgentStates(statePath = getStatePath()): Map<string, AgentCo
         }
       }
     }
-  } catch {
-    // Missing or unreadable state file starts clean.
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== "ENOENT") {
+      console.error("[auto-compact] failed to load state.json, starting with empty backoff:", error);
+    }
   }
   return map;
 }
 
 export function saveAgentStates(states: Map<string, AgentCompactState>, statePath = getStatePath()): void {
+  let tmp: string | undefined;
   try {
     mkdirSync(dirname(statePath), { recursive: true });
     const obj: Record<string, AgentCompactState> = {};
@@ -68,10 +72,18 @@ export function saveAgentStates(states: Map<string, AgentCompactState>, statePat
       obj[id] = st;
     }
     tempCounter += 1;
-    const tmp = `${statePath}.tmp.${process.pid}.${tempCounter}`;
+    tmp = `${statePath}.tmp.${process.pid}.${tempCounter}`;
     writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", "utf8");
     renameSync(tmp, statePath);
+    tmp = undefined;
   } catch (err) {
+    if (tmp) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // Ignore cleanup failure for temp file.
+      }
+    }
     console.error("[auto-compact] failed to save state:", err);
   }
 }

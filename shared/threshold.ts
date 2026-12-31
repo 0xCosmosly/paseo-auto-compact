@@ -147,7 +147,7 @@ export function resolveThreshold(
   if (modelLower) {
     const matchedKey = Object.keys(cfg.modelLimits)
       .filter((key) => key.trim().length > 0 && modelLower.includes(key.trim().toLowerCase()))
-      .sort((a, b) => b.length - a.length)[0];
+      .sort((a, b) => b.trim().length - a.trim().length)[0];
     if (matchedKey) {
       return {
         threshold: cfg.modelLimits[matchedKey],

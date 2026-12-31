@@ -29,6 +29,7 @@ try {
   const tscBin = path.join(root, "node_modules", ".bin", "tsc");
   const files = [
     "shared/rpc.ts",
+    "shared/compact-turn.ts",
     "shared/settings.ts",
     "shared/thread-toggle.ts",
     "shared/thread-status.ts",
