@@ -14,7 +14,7 @@ Paseo plugin that automatically runs `/compact` on long chats before context fil
 - **Scales to each model:** Compacts at `70%` of a model's max window, capped at `250k` tokens (`150k` if unknown).
 - **Per-model and per-chat rules:** Override limits by thread label, model name, or provider in settings, or click the switch on the **Auto-compact** pill above the composer to toggle one chat. Click anywhere else on the pill, right-click it on desktop, or long-press it on iOS/Android for quick per-chat settings, threshold override, and auto-compact status.
 - **Zero extra turns:** Sends `/compact` quietly when a turn finishes, with no pre-compact ask or post-compact resume messages, and can hide the automatic `/compact` command row from the chat timeline.
-- **One combined compaction notice:** Replaces Paseo's native compaction marker with a single line below the finished turn's "Worked for ..." footer, left-aligned to the chat content and showing the token count and limit, while manual `/compact` markers stay unchanged.
+- **One combined compaction notice:** Replaces Paseo's native compaction marker with a single line showing the token count and limit—taking the `/compact` message's place when hidden (avoiding a second empty turn footer on Paseo 0.22+) or sitting below the finished turn's "Worked for ..." footer when shown. While **Show /compact message in chat** is off, a manually typed `/compact` shows as a "Manual /compact" divider.
 - **Built-in loop guards:** Enforces a cooldown timer, no-shrink growth backoff, and skips `/compact` turns, background workers, and pending approvals.
 - **Settings & live check:** Includes a Paseo settings screen to tune rules, check which chats support `/compact`, and view recent events.
 
@@ -60,7 +60,7 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 ## FAQ
 
 **Does it add extra prompts or summaries to my chat history?**
-No. It sends `/compact` directly after an idle turn ends. The automatic `/compact` message is hidden from the timeline by default and can be shown in settings. Auto-compaction shows one combined notice line below the turn's "Worked for ..." footer, left-aligned to the chat content, with the token count and limit; turn it off in settings for Paseo's standard marker. Uninstalling the plugin restores Paseo's normal compaction marker and footer rendering. The notice is rendered from Paseo's compaction marker rather than saved as a plugin row; notice rows saved by older versions can still show Paseo's unavailable-item placeholder once the plugin is disabled.
+No. It sends `/compact` directly after an idle turn ends. By default (**Show /compact message in chat** off), the `/compact` command row is replaced in the timeline so there is no extra turn footer on Paseo 0.22+: auto-compaction shows one combined notice line with the token count and limit, and a manually typed `/compact` shows as a "Manual /compact" line. Turn **Show /compact message in chat** on to show `/compact` rows (with the notice below the turn's "Worked for ..." footer and manual markers unchanged), or turn the notice off in settings for Paseo's standard marker. Uninstalling the plugin restores Paseo's normal compaction marker and footer rendering. Notice rows saved by older versions can still show Paseo's unavailable-item placeholder once the plugin is disabled.
 
 **Why isn't one of my providers compacting?**
 Check **Live Agent Compatibility** in plugin settings. If a provider supports `/compact` without advertising it, add its provider ID to **Force /compact providers**.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 — 2026-12-30
+
+### Fixed
+- Updated `OVERVIEW.md` and `README.md` to match the `0.2.2` behavior for **Show /compact message in chat** and manual `/compact` dividers. (`assets/settings.png` still shows the previous hint wording.)
+
 ## 0.2.2 — 2026-12-30
 
 ### Fixed

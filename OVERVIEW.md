@@ -4,7 +4,7 @@ Automatically runs `/compact` on long Paseo conversations so context stays below
 
 ## How it works
 
-After an interactive agent finishes a turn and goes idle, the plugin checks the conversation token usage against the resolved threshold. When usage is above the threshold and the session advertises a `/compact` command, the plugin sends `/compact` quietly, without adding extra prompts or resume messages to the conversation. When the timeline notice is on, auto-compaction replaces Paseo's native compaction marker with one combined notice line placed below the finished turn's native "Worked for ..." footer, left-aligned to the chat content, showing the token count and limit. Manual compaction markers stay unchanged. Removing the plugin unregisters the timeline transform and renderer so Paseo's native compaction marker and turn footer render normally again.
+After an interactive agent finishes a turn and goes idle, the plugin checks the conversation token usage against the resolved threshold. When usage is above the threshold and the session advertises a `/compact` command, the plugin sends `/compact` quietly, without adding extra prompts or resume messages to the conversation. When the timeline notice is on and **Show /compact message in chat** is off (default), the notice takes the `/compact` message's place in the timeline to avoid an empty turn footer on Paseo 0.22+, and a manually typed `/compact` shows as a "Manual /compact" divider. When **Show /compact message in chat** is on, the `/compact` message stays visible and the notice renders below the turn footer while manual compaction markers stay unchanged. Removing the plugin unregisters the timeline transform and renderer so Paseo's native compaction marker and turn footer render normally again.
 
 Thresholds resolve in this order:
 
@@ -28,7 +28,7 @@ Requires Paseo 0.21.5 or later with plugins enabled. No accounts, tokens, or ext
 
 - **Enable auto-compact** (default on): sends `/compact` after an idle turn above the threshold.
 - **Show compact notice in timeline** (default on): replaces Paseo's compaction divider with one combined line showing the token count and limit when auto-compaction runs.
-- **Show /compact message in chat** (default off): hides the automatic `/compact` command row in the timeline; turn it on to show it. Manually typed `/compact` messages stay visible.
+- **Show /compact message in chat** (default off): hides `/compact` command rows in the timeline; while off, a typed `/compact` shows as a "Manual /compact" line. Turn it on to show `/compact` command rows.
 - **Max token cap** (default 250k): caps percentage-based limits so large-context models compact early.
 - **Window percentage** (default 70): percentage of the model context window used as the threshold.
 - **Unknown-window fallback** (default 150k): threshold used when a provider does not report its context window size.
