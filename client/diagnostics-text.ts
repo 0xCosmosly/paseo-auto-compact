@@ -22,6 +22,7 @@ const REASON_KEYS: Record<string, UiMessageKey> = {
   "no-context": "reasonNoContext",
   "no-cache-hit": "reasonNoCacheHit",
   stale: "reasonStale",
+  "no-new-activity": "reasonNoNewActivity",
   "low-context": "reasonLowContext",
   "background-agent": "reasonBackgroundAgent",
   "background-work": "reasonBackgroundWork",

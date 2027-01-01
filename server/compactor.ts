@@ -443,10 +443,16 @@ export function registerAutoCompact(server: PluginServerContext): () => void {
       const instructions = cfg.compactInstructions.trim();
       const commandText = instructions ? `/compact ${instructions}` : "/compact";
 
-      await ref.send(commandText, {
-        activeTurnBehavior: "queue",
-        messageId: autoCompactMessageId(event.turnId ?? randomUUID()),
-      });
+      await idleEngine.setMaintenancePending(id, true);
+      try {
+        await ref.send(commandText, {
+          activeTurnBehavior: "queue",
+          messageId: autoCompactMessageId(event.turnId ?? randomUUID()),
+        });
+      } catch (error) {
+        await idleEngine.setMaintenancePending(id, false);
+        throw error;
+      }
       if (abortedWhileInFlight.has(id)) return;
 
       const compactedAt = Date.now();

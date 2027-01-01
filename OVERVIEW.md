@@ -28,7 +28,8 @@ Requires Paseo 0.23.2 or later with plugins enabled. No accounts, tokens, or ext
 
 - **Idle cache TTL (opt-in)**: TTL rules per provider or `provider/model` in minutes, with margin,
   min/max idle, minimum context, warm-cache requirement, and idle cooldown. Rules are empty by
-  default so only configured providers are idle-compacted.
+  default so only configured providers are idle-compacted. Once compacted, the chat needs a new
+  meaningful turn before the idle TTL can fire again.
 - **Subagent archive (opt-in)**: archives finished managed Paseo subagents (never roots) after
   `archiveAfterMinutes`; skipped while a parent, tab, hold, schedule, or pending work is active.
 - **Holds**: `paseo-auto-compact.hold` metadata maps `owner -> {reason, scope}` with scope

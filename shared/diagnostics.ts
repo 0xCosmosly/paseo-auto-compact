@@ -13,6 +13,7 @@ const REASON_LABELS: Record<string, string> = {
   "no-context": "Provider reports no context usage",
   "no-cache-hit": "No warm prompt cache",
   stale: "Idle past the stale window",
+  "no-new-activity": "No new activity since last compaction",
   "low-context": "Context below the idle minimum",
   "background-agent": "Background agent",
   "background-work": "Background work running",

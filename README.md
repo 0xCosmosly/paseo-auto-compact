@@ -61,7 +61,9 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
 - **Idle cache TTL (opt-in)**: per provider/model TTL rules (empty by default; no provider ids are
   built in), with margin/min/max idle, minimum context, warm-cache requirement and idle cooldown.
   The idle engine skips scheduled/heartbeat agents, active background work, recently compacted
-  sessions, and sessions paused by a hold.
+  sessions, and sessions paused by a hold. After a successful idle or threshold compaction it waits
+  for a new meaningful turn before firing again, so an unchanged idle chat is not compacted on
+  every cooldown cycle; maintenance `/compact` turns do not refresh the activity anchor.
 - **Generic holds**: any plugin can publish `paseo-auto-compact.hold` metadata (map
   `owner -> {reason, scope, since}`) or register a hold provider; the core only knows
   owner/reason/scope. Labels `autocompact=off` and legacy `idle-compact=off` disable both

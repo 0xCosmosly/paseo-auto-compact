@@ -248,7 +248,7 @@ describe("idle-compact engine", () => {
     }
   });
 
-  it("suppresses compaction right after a completed timeline compaction", async () => {
+  it("suppresses compaction after a completed timeline compaction until new activity", async () => {
     const now = Date.now();
     const root = fakeAgent({
       id: "root-2",
@@ -273,8 +273,8 @@ describe("idle-compact engine", () => {
       await engine.evaluateAgent("root-2");
       expect(root.sent).toEqual([]);
       const state = await readAgentState(dataDir, "root-2");
-      expect(state.lastDecision?.kind).toBe("wait");
-      expect(state.lastDecision?.reason).toBe("recent-compaction");
+      expect(state.lastDecision?.kind).toBe("skip");
+      expect(state.lastDecision?.reason).toBe("no-new-activity");
     } finally {
       engine.stop();
     }
@@ -313,6 +313,111 @@ describe("idle-compact engine", () => {
       expect(root.appended.some((item) => (item as { kind?: string }).kind === "auto-compact-idle-audit")).toBe(
         true,
       );
+    } finally {
+      engine.stop();
+    }
+  });
+
+  it("does not re-compact an idle chat hourly when nothing changed after the last compaction", async () => {
+    const now = Date.now();
+    const root = fakeAgent({
+      id: "root-4",
+      provider: "claude",
+      status: "idle",
+      lastUsage: { contextWindowUsedTokens: 180_000, cachedInputTokens: 120_000 },
+    });
+    root.setTimeline([
+      {
+        item: { type: "compaction", status: "completed" },
+        timestamp: new Date(now - 70 * MINUTE).toISOString(),
+      },
+    ]);
+    const { paseo } = fakePaseo(new Map([["root-4", root]]));
+    await writeAgentState(dataDir, "root-4", {
+      lastRequestedAt: new Date(now - 75 * MINUTE).toISOString(),
+      lastConfirmedCompactAt: new Date(now - 70 * MINUTE).toISOString(),
+      lastMeaningfulActivityAt: new Date(now - 120 * MINUTE).toISOString(),
+      lastTurnEndAt: new Date(now - 70 * MINUTE).toISOString(),
+      contextBefore: 180_000,
+      contextAfter: 180_000,
+    });
+    const engine = createIdleCompactEngine({
+      dataDir,
+      getSettings: async () => settings(),
+      getPaseo: () => paseo,
+      logFile,
+    });
+    try {
+      await engine.evaluateAgent("root-4");
+      expect(root.sent).toEqual([]);
+      const state = await readAgentState(dataDir, "root-4");
+      expect(state.lastDecision).toMatchObject({ kind: "skip", reason: "no-new-activity" });
+    } finally {
+      engine.stop();
+    }
+  });
+
+  it("re-arms the idle TTL after a new meaningful turn following a compaction", async () => {
+    const now = Date.now();
+    const root = fakeAgent({
+      id: "root-5",
+      provider: "claude",
+      status: "idle",
+      lastUsage: { contextWindowUsedTokens: 180_000, cachedInputTokens: 120_000 },
+    });
+    root.setTimeline([
+      {
+        item: { type: "compaction", status: "completed" },
+        timestamp: new Date(now - 70 * MINUTE).toISOString(),
+      },
+    ]);
+    const { paseo } = fakePaseo(new Map([["root-5", root]]));
+    await writeAgentState(dataDir, "root-5", {
+      lastRequestedAt: new Date(now - 75 * MINUTE).toISOString(),
+      lastConfirmedCompactAt: new Date(now - 70 * MINUTE).toISOString(),
+      lastMeaningfulActivityAt: new Date(now - 50 * MINUTE).toISOString(),
+      lastTurnEndAt: new Date(now - 50 * MINUTE).toISOString(),
+    });
+    const engine = createIdleCompactEngine({
+      dataDir,
+      getSettings: async () => settings(),
+      getPaseo: () => paseo,
+      logFile,
+    });
+    try {
+      await engine.evaluateAgent("root-5");
+      expect(root.sent).toEqual(["/compact"]);
+    } finally {
+      engine.stop();
+    }
+  });
+
+  it("treats the turn after a threshold /compact request as maintenance", async () => {
+    const now = Date.now();
+    const meaningful = new Date(now - 100 * MINUTE).toISOString();
+    const root = fakeAgent({
+      id: "root-6",
+      provider: "claude",
+      status: "idle",
+      lastUsage: { contextWindowUsedTokens: 180_000, cachedInputTokens: 120_000 },
+    });
+    const { paseo } = fakePaseo(new Map([["root-6", root]]), [root.snapshot]);
+    await writeAgentState(dataDir, "root-6", {
+      lastMeaningfulActivityAt: meaningful,
+      lastTurnEndAt: new Date(now - 10 * MINUTE).toISOString(),
+    });
+    const engine = createIdleCompactEngine({
+      dataDir,
+      getSettings: async () => settings(),
+      getPaseo: () => paseo,
+      logFile,
+    });
+    try {
+      await engine.setMaintenancePending("root-6", true);
+      await engine.onTurnAfter("root-6", paseo);
+      const state = await readAgentState(dataDir, "root-6");
+      expect(state.lastMeaningfulActivityAt).toBe(meaningful);
+      expect(state.pendingMaintenanceAt).toBeUndefined();
     } finally {
       engine.stop();
     }

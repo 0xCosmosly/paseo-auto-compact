@@ -8,6 +8,8 @@ export type AgentState = {
   lastConfirmedCompactAt?: string;
   /** ISO timestamp when a maintenance `/compact` turn was requested (for confirmation). */
   pendingCompactAt?: string;
+  /** ISO timestamp when a threshold-triggered `/compact` was sent; the next turn is maintenance. */
+  pendingMaintenanceAt?: string;
   /** ISO timestamp of the last dry-run observation. */
   lastDryRunAt?: string;
   /** ISO timestamp of the last archive action. */

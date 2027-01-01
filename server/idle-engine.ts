@@ -1292,6 +1292,18 @@ export function createIdleCompactEngine(options: EngineOptions) {
     invalidateAgent(agentId);
   };
 
+  const setMaintenancePending = async (agentId: string, pending: boolean): Promise<void> => {
+    await serialize(agentId, async () => {
+      const state = await readAgentState(dataDir, agentId);
+      await writeAgentState(dataDir, agentId, {
+        ...state,
+        ...(pending
+          ? { pendingMaintenanceAt: new Date().toISOString() }
+          : { pendingMaintenanceAt: undefined }),
+      });
+    });
+  };
+
   const onTurnAfter = async (agentId: string, hookPaseo?: unknown): Promise<void> => {
     capturePaseo(hookPaseo);
     start();
@@ -1317,10 +1329,16 @@ export function createIdleCompactEngine(options: EngineOptions) {
       const latestMs = latestCompaction ? Date.parse(latestCompaction) : NaN;
       const latestKnown = Number.isFinite(latestMs);
       const confirmedForPending = pendingActive && latestKnown && latestMs > pendingMs;
-      // Only the compaction turn that actually produced the confirmed timeline item is
-      // maintenance. A definitive non-matching turn clears the pending flag; if the timeline
-      // read failed, keep it only so the short confirmation retry can still resolve it.
-      const maintenance = confirmedForPending;
+      const maintenancePendingMs = state.pendingMaintenanceAt
+        ? Date.parse(state.pendingMaintenanceAt)
+        : NaN;
+      const maintenancePending =
+        Number.isFinite(maintenancePendingMs) && now - maintenancePendingMs < 15 * 60_000;
+      // Only the compaction turn that actually produced the confirmed timeline item, or the
+      // turn following a threshold `/compact` send, is maintenance. A definitive non-matching
+      // turn clears the pending flag; if the timeline read failed, keep it only so the short
+      // confirmation retry can still resolve it.
+      const maintenance = confirmedForPending || maintenancePending;
       const clearPending =
         state.pendingCompactAt !== undefined &&
         (!pendingActive || (latestKnown && !confirmedForPending));
@@ -1330,6 +1348,7 @@ export function createIdleCompactEngine(options: EngineOptions) {
         lastMeaningfulActivityAt: maintenance
           ? state.lastMeaningfulActivityAt ?? nowIso
           : nowIso,
+        ...(state.pendingMaintenanceAt !== undefined ? { pendingMaintenanceAt: undefined } : {}),
         ...(clearPending ? { pendingCompactAt: undefined } : {}),
       };
       await writeAgentState(dataDir, agentId, state);
@@ -1467,6 +1486,7 @@ export function createIdleCompactEngine(options: EngineOptions) {
     capturePaseo,
     onTurnBefore,
     onTurnAfter,
+    setMaintenancePending,
     onClose: onInactive,
     onArchive: onInactive,
     evaluateAgent: (agentId: string, allowCompact = true, source: EvaluationSource = "timer") =>

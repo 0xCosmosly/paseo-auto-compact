@@ -155,6 +155,21 @@ export function evaluateIdle(
     return { kind: "skip", reason: "stale" };
   }
 
+  // One idle compaction per activity window. A compaction turn is maintenance (it does not
+  // refresh lastMeaningfulActivityAt), and some providers keep reporting the pre-compaction
+  // context usage until the next real turn, so cooldown alone would re-send `/compact` every
+  // hour on an unchanged idle chat.
+  if (
+    (facts.lastRequestedAt !== null && meaningful <= facts.lastRequestedAt) ||
+    (() => {
+      if (!facts.recentCompactionAt) return false;
+      const recentCompaction = Date.parse(facts.recentCompactionAt);
+      return Number.isFinite(recentCompaction) && recentCompaction >= meaningful;
+    })()
+  ) {
+    return { kind: "skip", reason: "no-new-activity" };
+  }
+
   const trigger = triggerAgeMs(rule, ttlMinutes);
   const cooldownMs = rule.cooldownMinutes * 60_000;
 

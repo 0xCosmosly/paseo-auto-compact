@@ -187,7 +187,17 @@ describe("evaluateIdle", () => {
   });
 
   it("waits out the post-compaction cooldown and recent provider compaction instead of stranding", () => {
-    expect(evaluateIdle(facts({ lastRequestedAt: NOW - 10 * 60_000 }), rule, 60)).toEqual({
+    expect(
+      evaluateIdle(
+        facts({
+          lastActivityAt: new Date(NOW - 5 * 60_000).toISOString(),
+          lastMeaningfulActivityAt: new Date(NOW - 5 * 60_000).toISOString(),
+          lastRequestedAt: NOW - 10 * 60_000,
+        }),
+        rule,
+        60,
+      ),
+    ).toEqual({
       kind: "wait",
       fireAtMs: NOW + 50 * 60_000,
       delayMs: 50 * 60_000,
@@ -196,7 +206,11 @@ describe("evaluateIdle", () => {
     });
     expect(
       evaluateIdle(
-        facts({ recentCompactionAt: new Date(NOW - 5 * 60_000).toISOString() }),
+        facts({
+          lastActivityAt: new Date(NOW - 4 * 60_000).toISOString(),
+          lastMeaningfulActivityAt: new Date(NOW - 4 * 60_000).toISOString(),
+          recentCompactionAt: new Date(NOW - 5 * 60_000).toISOString(),
+        }),
         rule,
         60,
       ),
@@ -207,6 +221,49 @@ describe("evaluateIdle", () => {
       triggerAgeMs: 50 * 60_000,
       reason: "recent-compaction",
     });
+  });
+
+  it("does not compact again until new meaningful activity follows a compaction", () => {
+    const lastMeaningful = new Date(NOW - 120 * 60_000).toISOString();
+    expect(
+      evaluateIdle(
+        facts({
+          lastActivityAt: new Date(NOW - 70 * 60_000).toISOString(),
+          lastMeaningfulActivityAt: lastMeaningful,
+          lastRequestedAt: NOW - 70 * 60_000,
+          recentCompactionAt: new Date(NOW - 69 * 60_000).toISOString(),
+        }),
+        rule,
+        60,
+      ),
+    ).toEqual({ kind: "skip", reason: "no-new-activity" });
+
+    // A threshold/provider compaction after the last meaningful turn also re-arms only on new activity.
+    expect(
+      evaluateIdle(
+        facts({
+          lastActivityAt: new Date(NOW - 70 * 60_000).toISOString(),
+          lastMeaningfulActivityAt: lastMeaningful,
+          recentCompactionAt: new Date(NOW - 50 * 60_000).toISOString(),
+        }),
+        rule,
+        60,
+      ),
+    ).toEqual({ kind: "skip", reason: "no-new-activity" });
+
+    // New meaningful activity after the compaction re-arms the idle TTL.
+    const rearmed = evaluateIdle(
+      facts({
+        lastActivityAt: new Date(NOW - 30 * 60_000).toISOString(),
+        lastMeaningfulActivityAt: new Date(NOW - 30 * 60_000).toISOString(),
+        lastRequestedAt: NOW - 70 * 60_000,
+        recentCompactionAt: new Date(NOW - 70 * 60_000).toISOString(),
+      }),
+      rule,
+      60,
+    );
+    expect(rearmed.kind).toBe("wait");
+    if (rearmed.kind === "wait") expect(rearmed.reason).toBe("ttl");
   });
 
   it("honors opt-out and fails closed without a TTL rule or with disabled settings", () => {
