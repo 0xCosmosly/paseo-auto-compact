@@ -39,9 +39,11 @@ Requires Paseo 0.23.2 or later with plugins enabled. No accounts, tokens, or ext
   `routing.statuses`. `exhausted` (or held without an `over_pace` status) blocks compaction;
   `over_pace` is advisory by default. Fail-open unless `quotaFailClosed` is on.
 - **Dry run**: logs decisions without sending `/compact` or archiving.
-- **Diagnostics**: popover, settings live view, chat footer, agent panel, optional workspace badge,
-  sidebar item and full dashboard share `compact.status` (threshold, idle decision/blockers, holds,
-  quota snapshot, last compaction, activity).
+- **Diagnostics**: the desktop quick popover stays compact like the upstream one (threshold,
+  Trigger/Next/`/compact`/Last compact, Diagnóstico link, no internal scroll); the compact sheet,
+  settings live view, chat footer, agent panel, optional workspace badge, sidebar item and full
+  dashboard share `compact.status` (threshold, idle decision/blockers, holds, quota snapshot, last
+  compaction, activity).
 
 ## Settings
 

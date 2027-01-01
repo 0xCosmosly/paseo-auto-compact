@@ -586,7 +586,7 @@ const ptBR: Resource = {
   popoverChatThreshold: "Limiar do chat",
   popoverThresholdPlaceholder: "ex.: 180k ou 1.5m",
   popoverThresholdHint:
-    "Digite a contagem de tokens deste chat: 180k, 1.5m ou 250000 (10k–10M). Em branco usa as regras globais.",
+    "Limite deste chat: 180k, 1.5m ou 250000 (10k–10M). Vazio usa regras globais.",
   popoverThresholdError:
     "Informe 10k–10M como 180k, 1.5m ou 100000, ou deixe em branco para limpar.",
   popoverThresholdCleared: "Override de limiar do chat removido.",

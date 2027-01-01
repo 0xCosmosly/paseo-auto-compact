@@ -24,6 +24,10 @@
   a successful request or a recent compaction suppresses idle TTL until new meaningful activity,
   and threshold `/compact` turns are treated as maintenance instead of refreshing the activity
   anchor.
+- The desktop quick-settings popover no longer needs internal scrolling: it restores the upstream
+  compact layout (inline threshold controls, four status rows, dense 32 px buttons with a 44 px hit
+  area) and moves the Diagnostics entry to the Status header; idle timing, holds and quota remain
+  in the compact sheet and full Diagnostics dashboard.
 
 ## 0.2.3 — 2026-12-30
 

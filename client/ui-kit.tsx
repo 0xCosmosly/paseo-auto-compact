@@ -31,6 +31,7 @@ export function ActionButton({
   theme,
   disabled = false,
   primary = false,
+  dense = false,
   icon,
 }: {
   label: string;
@@ -38,6 +39,8 @@ export function ActionButton({
   theme: PluginTheme;
   disabled?: boolean;
   primary?: boolean;
+  /** Compact desktop-popover chrome: 32px visual control with a 44px hit area. */
+  dense?: boolean;
   icon?: string;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -47,7 +50,7 @@ export function ActionButton({
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      hitSlop={4}
+      hitSlop={dense ? 6 : 4}
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -55,11 +58,11 @@ export function ActionButton({
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        gap: 6,
-        minHeight: CONTROL_HEIGHT,
-        paddingHorizontal: SPACING.md,
-        paddingVertical: SPACING.sm,
-        borderRadius: CARD_RADIUS,
+        gap: dense ? 5 : 6,
+        minHeight: dense ? 32 : CONTROL_HEIGHT,
+        paddingHorizontal: dense ? 10 : SPACING.md,
+        paddingVertical: dense ? 4 : SPACING.sm,
+        borderRadius: dense ? 7 : CARD_RADIUS,
         borderWidth: 1,
         borderColor: primary ? theme.colors.accent : theme.colors.border,
         backgroundColor: primary
@@ -73,7 +76,7 @@ export function ActionButton({
       {icon ? (
         <Icon
           name={icon}
-          size={14}
+          size={dense ? 13 : 14}
           color={primary ? theme.colors.accentForeground : theme.colors.foregroundMuted}
         />
       ) : null}

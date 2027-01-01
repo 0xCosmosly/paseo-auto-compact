@@ -81,10 +81,12 @@ paseo plugin add git:0xCosmosly/paseo-auto-compact
   `(N · applies on next turn)` (some providers report the compaction call's usage until the next
   turn). Idle confirmation is deduplicated, and an already-eligible window at plugin startup waits
   `seedGraceMs` (60 s) before retrying.
-- **Diagnostics & views**: the popover shows idle timing, holds, quota and last compaction and
-  opens a full Diagnostics dashboard (sidebar item, chat footer, agent panel, conditional workspace
-  badge, Command Center/actions). `compact.status` carries per-agent holds/idle/lastCompaction and
-  the unified persisted activity log; idle RPCs and a quota test RPC are registered.
+- **Diagnostics & views**: the desktop quick-settings popover keeps the original compact layout
+  (chat threshold + Trigger/Next/`/compact`/Last compact + a Diagnóstico link; no internal scroll),
+  while the compact sheet and full Diagnostics dashboard carry Idle timing, holds, quota and the
+  activity log (sidebar item, chat footer, agent panel, conditional workspace badge, Command
+  Center/actions). `compact.status` carries per-agent holds/idle/lastCompaction and the unified
+  persisted activity log; idle RPCs and a quota test RPC are registered.
 - **Settings UX**: row editors for limits/TTL with inline validation and TTL preview, a “Test quota
   command” action, `quotaFailClosed` / `quotaBlockOverPace` switches (both off by default: fail-open
   with observable status, `over_pace` advisory), single dirty-state Save, EN/pt-BR UI strings, and
