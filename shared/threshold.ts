@@ -125,8 +125,8 @@ export function resolveThreshold(
       matchedRule: `metadata:${AUTO_COMPACT_DISABLED_METADATA_KEY}`,
     };
   }
-  if (input.labels?.["autocompact"] === "off") {
-    return { threshold: null, source: "off", matchedRule: "label:autocompact=off" };
+  if (input.labels?.["autocompact"] === "off" || input.labels?.["idle-compact"] === "off") {
+    return { threshold: null, source: "off", matchedRule: "label:autocompact|idle-compact=off" };
   }
 
   const threadThreshold = getThreadThresholdOverride(input.metadata);

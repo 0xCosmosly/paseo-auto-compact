@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AutoCompactWindow } from "../shared/compaction-windows";
+import { paseoHome } from "./external";
 
 export interface AgentCompactState {
   lastCompactedAt?: number;
@@ -20,7 +20,8 @@ export interface RecentCompactEvent {
   agentTitle: string | null;
   provider: string;
   model: string | null;
-  action: "compacted" | "skipped" | "error";
+  action: "compacted" | "idle-compacted" | "archived" | "skipped" | "error";
+  source?: "threshold" | "idle" | "archive";
   reason: string;
   usedTokens: number;
   threshold: number | null;
@@ -30,7 +31,11 @@ const MAX_RECENT_EVENTS = 25;
 let tempCounter = 0;
 
 export function getStatePath(): string {
-  return join(homedir(), ".paseo", "plugin-data", "paseo-auto-compact", "state.json");
+  return join(paseoHome(), "plugin-data", "paseo-auto-compact", "state.json");
+}
+
+export function getActivityPath(): string {
+  return join(paseoHome(), "plugin-data", "paseo-auto-compact", "activity.json");
 }
 
 export function loadAgentStates(statePath = getStatePath()): Map<string, AgentCompactState> {
@@ -90,12 +95,57 @@ export function saveAgentStates(states: Map<string, AgentCompactState>, statePat
 
 export class EventLog {
   private readonly items: RecentCompactEvent[] = [];
+  private readonly filePath: string | null;
+
+  constructor(filePath: string | null = null) {
+    this.filePath = filePath;
+    if (filePath) this.load();
+  }
+
+  private load(): void {
+    if (!this.filePath) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as unknown;
+      if (!Array.isArray(raw)) return;
+      for (const entry of raw.slice(0, MAX_RECENT_EVENTS)) {
+        if (entry && typeof entry === "object") this.items.push(entry as RecentCompactEvent);
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "ENOENT") {
+        console.error("[auto-compact] failed to load activity.json:", error);
+      }
+    }
+  }
+
+  private persist(): void {
+    if (!this.filePath) return;
+    let tmp: string | undefined;
+    try {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      tempCounter += 1;
+      tmp = `${this.filePath}.tmp.${process.pid}.${tempCounter}`;
+      writeFileSync(tmp, JSON.stringify(this.items, null, 2) + "\n", "utf8");
+      renameSync(tmp, this.filePath);
+      tmp = undefined;
+    } catch (err) {
+      if (tmp) {
+        try {
+          unlinkSync(tmp);
+        } catch {
+          // Ignore cleanup failure for temp file.
+        }
+      }
+      console.error("[auto-compact] failed to save activity:", err);
+    }
+  }
 
   push(entry: RecentCompactEvent): void {
     this.items.unshift(entry);
     if (this.items.length > MAX_RECENT_EVENTS) {
       this.items.length = MAX_RECENT_EVENTS;
     }
+    this.persist();
   }
 
   list(): RecentCompactEvent[] {

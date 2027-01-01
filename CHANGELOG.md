@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Idle cache TTL compaction (opt-in)**: per provider or `provider/model` TTL rules with margin,
+  min/max idle, minimum context, warm-cache requirement and idle cooldown. Includes a seed/startup
+  grace window, deduplicated confirmation, audit rows that show `before → after` only after a
+  real context drop, and a `no-new-activity` guard so an idle chat is not re-compacted until a new
+  meaningful turn follows the last compaction.
+- **Managed subagent archive (opt-in)**: archives finished Paseo child agents after an idle
+  threshold without touching roots or provider-native subagents.
+- **Cross-plugin holds**: `paseo-auto-compact.hold` agent metadata (`owner -> { reason, scope }`)
+  and an internal hold-provider registry for `all | compact | archive` scopes.
+- **Configurable quota command adapter (opt-in)**: runs a user-configured command that prints
+  quota JSON (`routing.hold`/`statuses`); `exhausted` blocks compaction, `over_pace` is advisory by
+  default, with `quotaFailClosed` and `quotaBlockOverPace` opt-ins.
+- **Dry run** mode, unified `compact.status` diagnostics (idle state, holds, quota, last compaction,
+  activity), dashboard screen, agent panel, chat footer, sidebar item, conditional workspace badge,
+  Command Center actions, and row-based settings with validation, TTL preview, and EN/pt-BR UI.
+
+### Fixed
+- Idle compaction no longer re-sends `/compact` on every cooldown while the chat is unchanged:
+  a successful request or a recent compaction suppresses idle TTL until new meaningful activity,
+  and threshold `/compact` turns are treated as maintenance instead of refreshing the activity
+  anchor.
+
 ## 0.2.3 — 2026-12-30
 
 ### Fixed

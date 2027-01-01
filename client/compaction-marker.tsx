@@ -3,18 +3,17 @@ import {
   type PluginTimelineItemProps,
 } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
-import {
-  compactionMarkerLabel,
-  type CompactionMarkerData,
-} from "../shared/compaction-marker";
-import { findAutoCompactWindow } from "../shared/compaction-windows";
+import { compactionMarkerText } from "./diagnostics-text";
 import { autoCompactSettings } from "../shared/settings";
 import {
   getAutoCompactWindows,
   subscribeAutoCompactWindows,
 } from "./auto-windows-store";
+import type { CompactionMarkerData } from "../shared/compaction-marker";
+import { findAutoCompactWindow } from "../shared/compaction-windows";
 import { CompactDivider } from "./CompactDivider";
 import { InlineNotice } from "./InlineNotice";
+import { useUiText } from "./i18n";
 
 export function CompactionMarkerRow({
   item,
@@ -23,6 +22,7 @@ export function CompactionMarkerRow({
   theme,
   layout,
 }: PluginTimelineItemProps<CompactionMarkerData>) {
+  const { t } = useUiText();
   const settings = useSettings(autoCompactSettings);
   const windows = useSyncExternalStore(
     subscribeAutoCompactWindows,
@@ -53,7 +53,7 @@ export function CompactionMarkerRow({
 
   return (
     <CompactDivider
-      label={compactionMarkerLabel(item.data)}
+      label={compactionMarkerText(t, item.data)}
       theme={theme}
       loading={item.data.status === "loading"}
     />

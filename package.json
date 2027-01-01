@@ -1,7 +1,7 @@
 {
   "name": "paseo-auto-compact",
   "version": "0.2.3",
-  "description": "Paseo plugin that automatically runs /compact on long chats before context fills up, across any AI provider.",
+  "description": "Paseo plugin that automatically runs /compact on long chats before context fills up, across any AI provider, with optional idle cache TTL, holds, subagent archive, and diagnostics.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -26,16 +26,17 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs && vitest run test/idle-policy.test.ts test/idle-external.test.ts test/idle-engine.test.ts test/holds.test.ts test/settings-draft.test.ts test/diagnostics.test.ts test/diagnostics-text.test.ts test/quota-adapter.test.ts"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.21.5",
+    "@getpaseo/plugin": "0.23.2",
     "@tanstack/react-query": "^5.90.11",
-    "@types/node": "^20.9.0",
+    "@types/node": "^26.6.6",
     "@types/react": "~19.2.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",
+    "vitest": "^5.0.5",
     "zod": "^4.4.3"
   }
 }

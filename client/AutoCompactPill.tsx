@@ -1,13 +1,18 @@
 import {
   usePaseo,
   useAgent,
+  useRpc,
   useSettings,
   type PluginComposerPillItemProps,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { compactStatusRpc } from "../shared/rpc";
 import { autoCompactSettings } from "../shared/settings";
+import { actionableText, lockedReasonText } from "./diagnostics-text";
+import { useUiText } from "./i18n";
 import {
   AUTO_COMPACT_DISABLED_METADATA_KEY,
   autoCompactLockedReason,
@@ -17,7 +22,7 @@ import {
   AutoCompactPopover,
   QUICK_SETTINGS_OUTER_WIDTH,
 } from "./AutoCompactPopover";
-import { DESKTOP_SWITCH, IosSwitch, TOUCH_SWITCH } from "./IosSwitch";
+import { DESKTOP_SWITCH, IosSwitch } from "./IosSwitch";
 
 function callEventMethod(event: unknown, key: "preventDefault" | "stopPropagation") {
   if (typeof event !== "object" || event === null) return;
@@ -36,21 +41,32 @@ export function AutoCompactPill({
   theme,
   openPopover,
 }: PluginComposerPillItemProps) {
+  const { t } = useUiText();
   const paseo = usePaseo();
   const agent = useAgent(agentId);
   const settings = useSettings(autoCompactSettings);
   const toast = useToast();
+  const fetchStatus = useRpc(compactStatusRpc);
   const metadataDisabled = isAutoCompactDisabledByThread(agent?.metadata);
   const [optimisticDisabled, setOptimisticDisabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pillLayout, setPillLayout] = useState({ x: 0, width: 0 });
 
+  const pillVisible = settings.status === "ready" ? settings.values.showPill !== false : true;
+  const statusQuery = useQuery({
+    queryKey: ["paseo-auto-compact", "pill-status", agentId, agent?.status ?? null, agent?.updatedAt ?? null],
+    queryFn: () => fetchStatus({ agentId, probeCommands: false, refresh: false }),
+    enabled: agent !== null && settings.status === "ready" && pillVisible,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+  });
+
   useEffect(() => {
     setOptimisticDisabled(null);
   }, [metadataDisabled]);
 
-  if (!agent || settings.status !== "ready") return null;
+  if (!agent || settings.status !== "ready" || !pillVisible) return null;
 
   const threadDisabled = optimisticDisabled ?? metadataDisabled;
   const lockedTitle = autoCompactLockedReason({
@@ -72,7 +88,7 @@ export function AutoCompactPill({
     } catch (err) {
       setOptimisticDisabled(null);
       const message = err instanceof Error ? err.message : String(err);
-      toast.error(`Couldn't update auto-compact: ${message}`);
+      toast.error(t("pillUpdateError", { error: message }));
     } finally {
       setSaving(false);
     }
@@ -94,14 +110,31 @@ export function AutoCompactPill({
     void handlePress();
   };
 
+  const statusAgent = statusQuery.data?.agents.find((entry) => entry.id === agentId) ?? null;
+  const actionable = statusAgent ? actionableText(t, statusAgent) : null;
+  const quotaIssue =
+    statusQuery.data?.quota !== null &&
+    statusQuery.data?.quota !== undefined &&
+    !statusQuery.data.quota.ok &&
+    (settings.values.quotaCommand ?? "").trim() !== "";
+  const indicator =
+    actionable?.tone === "danger" || quotaIssue
+      ? theme.colors.statusDanger
+      : actionable
+        ? theme.colors.statusWarning
+        : null;
+  const lockText = lockedReasonText(t, lockedTitle) ?? lockedTitle;
+  const statusHint = actionable
+    ? t("pillStatusHint", { badge: actionable.badge, diagnostics: t("popoverDiagnostics") })
+    : t("pillHintOpen");
   const enabled = !lockedTitle && !threadDisabled;
   const disabled = saving || lockedTitle !== null;
-  const geometry = layout.compact ? TOUCH_SWITCH : DESKTOP_SWITCH;
+  const geometry = DESKTOP_SWITCH;
   const switchAccessibilityLabel = lockedTitle
-    ? `Auto-compact off. ${lockedTitle}`
+    ? t("pillSwitchLocked", { reason: lockText ?? lockedTitle })
     : threadDisabled
-      ? "Auto-compact off for this chat. Click to turn it on."
-      : "Auto-compact on for this chat. Click to turn it off.";
+      ? t("pillSwitchOff")
+      : t("pillSwitchOn");
 
   const anchorLeft =
     pillLayout.x + pillLayout.width / 2 - QUICK_SETTINGS_OUTER_WIDTH / 2;
@@ -148,7 +181,7 @@ export function AutoCompactPill({
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          minHeight: layout.compact ? 36 : 32,
+          minHeight: 32,
           paddingRight: 12,
           borderRadius: 16,
           borderWidth: 1,
@@ -161,11 +194,12 @@ export function AutoCompactPill({
           onPress={openQuickSettings}
           onLongPress={layout.platform === "web" ? undefined : openQuickSettings}
           delayLongPress={450}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 2 }}
           // @ts-ignore - onContextMenu is web-only and not in RN types.
           onContextMenu={layout.platform === "web" ? handleContextMenu : undefined}
           accessibilityRole="button"
-          accessibilityLabel="Auto-compact chat settings"
-          accessibilityHint="Opens quick settings for this chat. Right-click or long press also opens them."
+          accessibilityLabel={t("pillSettingsA11y")}
+          accessibilityHint={statusHint}
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
@@ -186,6 +220,18 @@ export function AutoCompactPill({
           >
             Auto-compact
           </Text>
+          {indicator ? (
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 4,
+                backgroundColor: indicator,
+              }}
+            />
+          ) : null}
         </Pressable>
         <Pressable
           disabled={disabled}
@@ -194,10 +240,10 @@ export function AutoCompactPill({
           // @ts-ignore - onContextMenu is web-only and not in RN types.
           onContextMenu={layout.platform === "web" ? handleContextMenu : undefined}
           delayLongPress={450}
-          hitSlop={6}
+          hitSlop={{ top: 12, bottom: 12, left: 6, right: 6 }}
           accessibilityRole="switch"
           accessibilityLabel={switchAccessibilityLabel}
-          accessibilityHint="Click to toggle auto-compact for this chat."
+          accessibilityHint={t("pillHintToggle")}
           accessibilityState={{ checked: enabled, disabled }}
           aria-checked={enabled}
           aria-disabled={disabled}

@@ -5,10 +5,10 @@ import {
   useSettings,
   type PluginComposerPillPopoverProps,
 } from "@getpaseo/plugin/client";
-import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { compactStatusRpc } from "../shared/rpc";
 import { autoCompactSettings } from "../shared/settings";
 import {
@@ -27,12 +27,18 @@ import {
   isAutoCompactDisabledByThread,
 } from "../shared/thread-toggle";
 import {
-  describeNextCompaction,
-  formatCompactCapability,
-  formatRelativeCompactTime,
-  formatThreadThresholdLabel,
-} from "../shared/thread-status";
+  capabilityText,
+  holdsText,
+  idleText,
+  lastCompactionText,
+  lockedReasonText,
+  nextCompactionText,
+  quotaText,
+  thresholdLabelText,
+} from "./diagnostics-text";
+import { ActionButton, fontBase, fontSmall, SPACING } from "./ui-kit";
 import { openAutoCompactSettings } from "./settings-opener";
+import { useUiText } from "./i18n";
 
 type Theme = PluginComposerPillPopoverProps["theme"];
 
@@ -43,76 +49,23 @@ type Theme = PluginComposerPillPopoverProps["theme"];
 export const QUICK_SETTINGS_WIDTH = 323;
 export const QUICK_SETTINGS_OUTER_WIDTH = QUICK_SETTINGS_WIDTH + 2;
 
-function fontBase(theme: Theme): number {
-  return Math.max(theme.fontSize?.base ?? 14, 12);
-}
-
-function fontSmall(theme: Theme): number {
-  return Math.max(theme.fontSize?.sm ?? 12, 11);
-}
-
-function PopoverButton({
-  label,
-  onPress,
-  disabled = false,
-  variant = "secondary",
-  icon,
-  theme,
+function PopoverFrame({
+  compact,
+  children,
 }: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  variant?: "primary" | "secondary";
-  icon?: string;
-  theme: Theme;
+  compact: boolean;
+  children: ReactNode;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const primary = variant === "primary";
+  if (compact) {
+    return <View style={{ padding: SPACING.md, gap: SPACING.md }}>{children}</View>;
+  }
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 5,
-        minHeight: 30,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 7,
-        borderWidth: 1,
-        borderColor: primary ? theme.colors.accent : theme.colors.border,
-        backgroundColor: primary
-          ? theme.colors.accent
-          : pressed || hovered
-            ? theme.colors.surface2
-            : theme.colors.surface1,
-        opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
-      })}
+    <ScrollView
+      style={{ width: QUICK_SETTINGS_WIDTH, maxHeight: "100%" }}
+      contentContainerStyle={{ padding: SPACING.md, gap: SPACING.md }}
     >
-      {icon ? (
-        <Icon
-          name={icon}
-          size={13}
-          color={primary ? theme.colors.accentForeground : theme.colors.foregroundMuted}
-        />
-      ) : null}
-      <Text
-        style={{
-          color: primary ? theme.colors.accentForeground : theme.colors.foreground,
-          fontSize: fontSmall(theme),
-          fontWeight: "600",
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
+      {children}
+    </ScrollView>
   );
 }
 
@@ -182,7 +135,9 @@ export function AutoCompactPopover({
   theme,
   layout,
   close,
+  openScreen,
 }: PluginComposerPillPopoverProps) {
+  const { t } = useUiText();
   const paseo = usePaseo();
   const agent = useAgent(agentId);
   const settings = useSettings(autoCompactSettings);
@@ -232,9 +187,9 @@ export function AutoCompactPopover({
 
   if (settings.status === "loading") {
     return (
-      <View style={{ padding: 14 }}>
+      <View style={{ padding: SPACING.md }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: fontSmall(theme) }}>
-          Loading Auto Compact settings…
+          {t("popoverLoadingSettings")}
         </Text>
       </View>
     );
@@ -242,9 +197,9 @@ export function AutoCompactPopover({
 
   if (settings.status === "error" || settings.status === "invalid") {
     return (
-      <View style={{ padding: 14, gap: 8 }}>
+      <View style={{ padding: SPACING.md, gap: SPACING.sm }}>
         <Text style={{ color: theme.colors.foreground, fontSize: fontBase(theme) }}>
-          Couldn't load Auto Compact settings.
+          {t("popoverSettingsFailed")}
         </Text>
         <ErrorText theme={theme}>{settings.error}</ErrorText>
       </View>
@@ -253,9 +208,9 @@ export function AutoCompactPopover({
 
   if (!agent) {
     return (
-      <View style={{ padding: 14 }}>
+      <View style={{ padding: SPACING.md }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: fontSmall(theme) }}>
-          This chat is no longer available.
+          {t("popoverChatUnavailable")}
         </Text>
       </View>
     );
@@ -268,6 +223,7 @@ export function AutoCompactPopover({
     excludedProviders: values.excludedProviders,
     labels: agent.labels,
   });
+  const lockedTitleText = lockedReasonText(t, lockedTitle);
   const controlsLocked = lockedTitle !== null;
   const hasOverrides = metadataDisabled || metadataThreshold !== null || hasStoredThreshold;
 
@@ -281,10 +237,10 @@ export function AutoCompactPopover({
   const statusEnabled = statusQuery.data?.enabled ?? values.enabled;
   const statusThreshold = statusEnabled && statusAgent ? statusAgent.threshold : null;
   const capability = statusAgent
-    ? formatCompactCapability(statusAgent.compactMode, statusAgent.commandError)
+    ? capabilityText(t, statusAgent.compactMode, statusAgent.commandError)
     : null;
   const nextAction = statusAgent
-    ? describeNextCompaction({
+    ? nextCompactionText(t, {
         threshold: statusThreshold,
         usedTokens: statusAgent.usedTokens,
         compactMode: statusAgent.compactMode,
@@ -294,6 +250,14 @@ export function AutoCompactPopover({
         now,
       })
     : null;
+  const idleStatus = statusAgent ? idleText(t, statusAgent.idle, now) : null;
+  const lastCompact = statusAgent ? lastCompactionText(t, statusAgent.lastCompaction, now) : null;
+  const quotaStatus = quotaText(
+    t,
+    statusQuery.data?.quota ?? null,
+    (values.quotaCommand ?? "").trim() !== "",
+  );
+  const holdsValue = statusAgent ? holdsText(t, statusAgent.holds) : null;
 
   const saveThreshold = async (clear = false) => {
     if (saving !== null || controlsLocked) return;
@@ -309,7 +273,7 @@ export function AutoCompactPopover({
           parsed > MAX_THREAD_THRESHOLD_TOKENS
         ) {
           setFeedback(null);
-          setError("Enter 10k–10M as 180k, 1.5m, or 250000, or leave blank to clear.");
+          setError(t("popoverThresholdError"));
           return;
         }
         next = parsed;
@@ -326,13 +290,15 @@ export function AutoCompactPopover({
       setDraftThreshold(next === null ? "" : formatTokensExact(next));
       setFeedback(
         next === null
-          ? "Chat threshold override cleared."
-          : `This chat will compact at ${formatTokensShort(next)}.`,
+          ? t("popoverThresholdCleared")
+          : t("popoverThresholdSet", { tokens: formatTokensShort(next) }),
       );
       void statusQuery.refetch();
     } catch (err) {
       setError(
-        `Couldn't save chat threshold: ${err instanceof Error ? err.message : String(err)}`,
+        t("popoverSaveThresholdError", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
       );
     } finally {
       setSaving(null);
@@ -350,11 +316,13 @@ export function AutoCompactPopover({
         [AUTO_COMPACT_THRESHOLD_METADATA_KEY]: null,
       });
       setDraftThreshold("");
-      setFeedback("Chat overrides reset.");
+      setFeedback(t("popoverOverridesReset"));
       void statusQuery.refetch();
     } catch (err) {
       setError(
-        `Couldn't reset chat overrides: ${err instanceof Error ? err.message : String(err)}`,
+        t("popoverResetError", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
       );
     } finally {
       setSaving(null);
@@ -364,13 +332,15 @@ export function AutoCompactPopover({
   const openFullSettings = () => {
     try {
       if (!openAutoCompactSettings()) {
-        setError("Couldn't open Auto Compact settings.");
+        setError(t("popoverOpenSettingsError"));
         return;
       }
       close();
     } catch (err) {
       setError(
-        `Couldn't open Auto Compact settings: ${err instanceof Error ? err.message : String(err)}`,
+        t("popoverOpenSettingsErrorDetail", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
       );
     }
   };
@@ -384,29 +354,26 @@ export function AutoCompactPopover({
     (metadataThreshold !== null || hasStoredThreshold || draftThreshold.trim() !== "");
 
   return (
-    <View
-      style={{
-        padding: 12,
-        gap: 9,
-        width: layout.compact ? undefined : QUICK_SETTINGS_WIDTH,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-        <Icon name="Scissors" size={15} color={theme.colors.foregroundMuted} />
-        <Text
-          style={{
-            color: theme.colors.foreground,
-            fontSize: baseSize + 1,
-            fontWeight: "600",
-          }}
-        >
-          Auto-compact
-        </Text>
-      </View>
+    <PopoverFrame compact={layout.compact}>
+      {!layout.compact ? (
+        <>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Icon name="Scissors" size={15} color={theme.colors.foregroundMuted} />
+            <Text
+              style={{
+                color: theme.colors.foreground,
+                fontSize: baseSize + 1,
+                fontWeight: "600",
+              }}
+            >
+              Auto-compact
+            </Text>
+          </View>
+          <View style={{ height: 1, backgroundColor: theme.colors.border }} />
+        </>
+      ) : null}
 
-      <View style={{ height: 1, backgroundColor: theme.colors.border }} />
-
-      <View style={{ gap: 5 }}>
+      <View style={{ gap: 6 }}>
         <Text
           style={{
             color: theme.colors.foregroundMuted,
@@ -414,7 +381,7 @@ export function AutoCompactPopover({
             fontWeight: "600",
           }}
         >
-          Chat threshold
+          {t("popoverChatThreshold")}
         </Text>
         {lockedTitle ? (
           <Text
@@ -423,31 +390,31 @@ export function AutoCompactPopover({
               fontSize: smallSize,
             }}
           >
-            {lockedTitle}
+            {lockedTitleText}
           </Text>
         ) : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ gap: 6 }}>
           <TextInput
-            accessibilityLabel="Chat threshold override"
+            accessibilityLabel={t("popoverThresholdA11y")}
             value={draftThreshold}
             onChangeText={(text) => {
               setDraftThreshold(text);
               if (error) setError(null);
+              if (feedback) setFeedback(null);
             }}
             editable={!inputDisabled}
-            placeholder="e.g. 180k or 1.5m"
+            placeholder={t("popoverThresholdPlaceholder")}
             placeholderTextColor={theme.colors.foregroundMuted}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="done"
             onSubmitEditing={() => void saveThreshold(false)}
             style={{
-              flex: 1,
-              minWidth: 0,
-              minHeight: 30,
-              paddingHorizontal: 9,
-              paddingVertical: 4,
-              borderRadius: 7,
+              width: "100%",
+              minHeight: 44,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              borderRadius: 8,
               borderWidth: 1,
               borderColor: theme.colors.border,
               backgroundColor: theme.colors.surface1,
@@ -456,19 +423,21 @@ export function AutoCompactPopover({
               opacity: inputDisabled ? 0.55 : 1,
             }}
           />
-          <PopoverButton
-            label={saving === "threshold" ? "Saving…" : "Save"}
-            onPress={() => void saveThreshold(false)}
-            disabled={inputDisabled}
-            variant="primary"
-            theme={theme}
-          />
-          <PopoverButton
-            label="Clear"
-            onPress={() => void saveThreshold(true)}
-            disabled={!canClearThreshold}
-            theme={theme}
-          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACING.sm }}>
+            <ActionButton
+              label={saving === "threshold" ? t("saving") : t("save")}
+              onPress={() => void saveThreshold(false)}
+              disabled={inputDisabled}
+              primary
+              theme={theme}
+            />
+            <ActionButton
+              label={t("popoverClear")}
+              onPress={() => void saveThreshold(true)}
+              disabled={!canClearThreshold}
+              theme={theme}
+            />
+          </View>
         </View>
         <Text
           style={{
@@ -476,8 +445,7 @@ export function AutoCompactPopover({
             fontSize: smallSize,
           }}
         >
-          Type a token count for this chat: 180k, 1.5m, or 250000 (10k–10M). Blank uses global
-          rules.
+          {t("popoverThresholdHint")}
         </Text>
         {error ? <ErrorText theme={theme}>{error}</ErrorText> : null}
         {feedback ? (
@@ -494,7 +462,7 @@ export function AutoCompactPopover({
 
       <View style={{ height: 1, backgroundColor: theme.colors.border }} />
 
-      <View style={{ gap: 5 }}>
+      <View style={{ gap: 6 }}>
         <Text
           style={{
             color: theme.colors.foregroundMuted,
@@ -502,26 +470,27 @@ export function AutoCompactPopover({
             fontWeight: "600",
           }}
         >
-          Status
+          {t("popoverStatus")}
         </Text>
         {statusQuery.isLoading ? (
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: smallSize }}>
-            Checking this chat…
+            {t("popoverChecking")}
           </Text>
         ) : statusError ? (
-          <ErrorText theme={theme}>Couldn't load chat status: {statusError}</ErrorText>
+          <ErrorText theme={theme}>{t("popoverStatusError", { error: statusError })}</ErrorText>
         ) : statusAgent && capability && nextAction ? (
           <>
             <InfoRow
-              label="Trigger"
-              value={formatThreadThresholdLabel(
+              label={t("popoverTrigger")}
+              value={thresholdLabelText(
+                t,
                 statusThreshold,
                 statusAgent.thresholdSource,
                 statusAgent.matchedRule,
               )}
               theme={theme}
             />
-            <InfoRow label="Next compact" value={nextAction} theme={theme} />
+            <InfoRow label={t("popoverNextCompact")} value={nextAction} theme={theme} />
             <InfoRow
               label="/compact"
               value={capability.label}
@@ -529,34 +498,58 @@ export function AutoCompactPopover({
               theme={theme}
             />
             <InfoRow
-              label="Last compact"
-              value={formatRelativeCompactTime(statusAgent.lastCompactedAt, now)}
+              label={t("popoverLastCompact")}
+              value={lastCompact?.label ?? t("diagLastNone")}
+              detail={lastCompact?.detail ?? null}
               theme={theme}
             />
+            <View style={{ height: 1, backgroundColor: theme.colors.border, marginTop: 3 }} />
+            <InfoRow label={t("idleState")} value={idleStatus?.label ?? "—"} detail={idleStatus?.detail ?? null} theme={theme} />
+            <InfoRow label={t("holds")} value={holdsValue ?? "—"} theme={theme} />
+            <InfoRow
+              label={t("quotaShort")}
+              value={quotaStatus.label}
+              detail={quotaStatus.detail}
+              theme={theme}
+            />
+            {statusAgent?.lastCompaction?.appliesOnNextTurn ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: smallSize }}>
+                {t("contextNextTurnNote")}
+              </Text>
+            ) : null}
           </>
         ) : (
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: smallSize }}>
-            This chat isn't in the active list.
+            {t("popoverChatNotActive")}
           </Text>
         )}
       </View>
 
       <View style={{ height: 1, backgroundColor: theme.colors.border }} />
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        <PopoverButton
-          label="Reset chat"
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACING.sm }}>
+        <ActionButton
+          label={t("popoverResetChat")}
           onPress={() => void resetChat()}
           disabled={!hasOverrides || saving !== null}
           theme={theme}
         />
-        <PopoverButton
-          label="Open settings"
+        <ActionButton
+          label={t("popoverDiagnostics")}
+          icon="Activity"
+          onPress={() => {
+            openScreen({ screenId: "dashboard", params: { agentId } });
+            close();
+          }}
+          theme={theme}
+        />
+        <ActionButton
+          label={t("popoverOpenSettings")}
           icon="Settings"
           onPress={openFullSettings}
           theme={theme}
         />
       </View>
-    </View>
+    </PopoverFrame>
   );
 }

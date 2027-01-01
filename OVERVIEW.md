@@ -1,6 +1,6 @@
 # Auto Compact
 
-Automatically runs `/compact` on long Paseo conversations so context stays below the model window limit, for any provider that supports the compact command.
+Automatically runs `/compact` on long Paseo conversations so context stays below the model window limit, for any provider that supports the compact command. Optional policies add idle cache TTL compaction, managed subagent archival, cross-plugin holds, a configurable quota command adapter, and a dry-run mode.
 
 ## How it works
 
@@ -22,7 +22,26 @@ Clicking anywhere else on the pill, right-clicking it on desktop, or long-pressi
 
 ## Setup
 
-Requires Paseo 0.21.5 or later with plugins enabled. No accounts, tokens, or external tools are needed. Settings are in Settings > Plugins > Auto Compact.
+Requires Paseo 0.23.2 or later with plugins enabled. No accounts, tokens, or external tools are needed. Settings are in Settings > Plugins > Auto Compact.
+
+## Additional policies
+
+- **Idle cache TTL (opt-in)**: TTL rules per provider or `provider/model` in minutes, with margin,
+  min/max idle, minimum context, warm-cache requirement, and idle cooldown. Rules are empty by
+  default so only configured providers are idle-compacted. Once compacted, the chat needs a new
+  meaningful turn before the idle TTL can fire again.
+- **Subagent archive (opt-in)**: archives finished managed Paseo subagents (never roots) after
+  `archiveAfterMinutes`; skipped while a parent, tab, hold, schedule, or pending work is active.
+- **Holds**: `paseo-auto-compact.hold` metadata maps `owner -> {reason, scope}` with scope
+  `all | compact | archive`. Hold providers can also be registered internally; any matching hold
+  blocks the action and is surfaced in diagnostics.
+- **Quota command (opt-in)**: `quotaCommand` prints JSON with `routing.hold` and optional
+  `routing.statuses`. `exhausted` (or held without an `over_pace` status) blocks compaction;
+  `over_pace` is advisory by default. Fail-open unless `quotaFailClosed` is on.
+- **Dry run**: logs decisions without sending `/compact` or archiving.
+- **Diagnostics**: popover, settings live view, chat footer, agent panel, optional workspace badge,
+  sidebar item and full dashboard share `compact.status` (threshold, idle decision/blockers, holds,
+  quota snapshot, last compaction, activity).
 
 ## Settings
 

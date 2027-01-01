@@ -8,6 +8,7 @@ import {
 } from "./auto-windows-store";
 import { CompactDivider } from "./CompactDivider";
 import { InlineNotice } from "./InlineNotice";
+import { useUiText } from "./i18n";
 
 export function CompactTurnRow({
   item,
@@ -16,16 +17,17 @@ export function CompactTurnRow({
   theme,
   layout,
 }: PluginTimelineItemProps<CompactTurnData>) {
+  const { t } = useUiText();
   const windows = useSyncExternalStore(
     subscribeAutoCompactWindows,
     () => getAutoCompactWindows(agentId),
     () => getAutoCompactWindows(agentId),
   );
 
-  if (!item.data.auto) return <CompactDivider label="Manual /compact" theme={theme} />;
+  if (!item.data.auto) return <CompactDivider label={t("compactManualLabel")} theme={theme} />;
 
   const window = findAutoCompactWindow(timestamp.getTime(), windows);
-  if (!window) return <CompactDivider label="Context automatically compacted" theme={theme} />;
+  if (!window) return <CompactDivider label={t("compactAutoLabel")} theme={theme} />;
   // A window without notice data comes from an old saved notice row, which still draws itself.
   const notice = window.notice;
   if (!notice) return null;
